@@ -1,9 +1,9 @@
 // What the desktop shortcut runs: starts the cabin if it is not running yet, then opens its window.
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { openWindow } from './window.mjs';
 
 const URL_ = 'http://127.0.0.1:4777/';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -22,8 +22,5 @@ if (!await isUp()) {
   process.exit(1);
 }
 if (!process.argv.includes('--no-window')) {
-  const roots = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].filter(Boolean);
-  const browser = [...roots.map((r) => join(r, 'Microsoft/Edge/Application/msedge.exe')), ...roots.map((r) => join(r, 'Google/Chrome/Application/chrome.exe'))].find(existsSync);
-  const [file, args] = browser ? [browser, [`--app=${URL_}`, '--window-size=1080,800']] : ['explorer.exe', [URL_]];
-  spawn(file, args, { detached: true, stdio: 'ignore' }).unref();
+  openWindow(URL_);
 }

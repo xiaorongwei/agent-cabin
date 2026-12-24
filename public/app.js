@@ -7,7 +7,8 @@ const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.crea
 const APP = { claude: 'Claude', codex: 'Codex' };
 
 let view = null;
-let muted = localStorage.getItem('muted') === '1';
+let muted = false;
+const me = crypto.randomUUID(); // lets the cabin know which window you are looking at
 let openCard = null;
 const reminded = new Map(); // waiting request -> how many times we called you
 const quotaWarned = new Set(JSON.parse(localStorage.getItem('quotaWarned') || '[]'));
@@ -256,19 +257,25 @@ function drawTools() {
   $('desk').setAttribute('aria-pressed', String(view?.desk === 'on'));
   $('allow').hidden = !('Notification' in window) || Notification.permission !== 'default';
 }
-$('mute').addEventListener('click', () => { muted = !muted; localStorage.setItem('muted', muted ? '1' : '0'); drawTools(); if (!muted) ring(); });
+$('mute').addEventListener('click', () => { muted = !muted; post('/mute', { on: muted }); drawTools(); if (!muted) ring(); });
 $('desk').addEventListener('click', () => post('/desk', { on: view.desk !== 'on' }));
 $('allow').addEventListener('click', async () => { await Notification.requestPermission(); drawTools(); });
 drawTools();
 
 // ---- live updates ----
 let downTimer = null;
-const stream = new EventSource('/stream');
-stream.onopen = () => { clearTimeout(downTimer); downTimer = null; $('disconnected').hidden = true; };
+const stream = new EventSource(`/stream?w=${me}`);
+const tellVisible = () => post('/visible', { w: me, on: document.visibilityState === 'visible' });
+addEventListener('visibilitychange', tellVisible);
+if (localStorage.getItem('muted') === '1') post('/mute', { on: true }); // older versions kept this here
+localStorage.removeItem('muted');
+stream.onopen = () => { tellVisible(); clearTimeout(downTimer); downTimer = null; $('disconnected').hidden = true; };
 stream.onerror = () => { downTimer ??= setTimeout(() => { $('disconnected').hidden = false; }, 8000); };
 stream.onmessage = (e) => {
-  const first = !view;
+  const first = !view, boot = view?.boot;
   view = JSON.parse(e.data);
+  if (boot && boot !== view.boot) { location.reload(); return; } // the cabin was restarted, maybe with a newer page
+  muted = view.muted;
   render();
   drawTools();
   remind(first);

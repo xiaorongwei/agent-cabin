@@ -7,31 +7,57 @@ import { DRAW, tone } from '../public/characters.js';
 const SCRIPT = fileURLToPath(new URL('./pet.ps1', import.meta.url));
 const TONES = ['#3f7fc4', '#d4537e', '#7f77dd', '#e3a21a', '#4e9a50', '#c2543f']; // same as style.css
 const PARTS = ['arm-up', 'm-open', 'p-check', 'e-happy', 'p-smoke', 'e-bad', 'e-open', 'm-smile', 'p-tea', 'p-laptop', 'p-ask', 'paws', 'e-calm'];
-const WEARS = { ask: ['arm-up', 'm-open', 'e-open'], done: ['p-check', 'e-happy', 'm-open'], error: ['p-smoke', 'e-bad', 'm-smile'] };
+const WEARS = { // same as style.css
+  ask: ['arm-up', 'm-open', 'e-open'], seen: ['e-open', 'm-smile'], working: ['p-laptop', 'paws', 'e-open', 'm-smile'], idle: ['p-tea', 'e-calm', 'm-smile'],
+  done: ['p-check', 'e-happy', 'm-open'], error: ['p-smoke', 'e-bad', 'm-smile'], lost: ['p-ask', 'e-open', 'm-smile'],
+};
+export const SIZES = [40, 50, 66];
+const LABELS = { title: 'Agent 小屋', go: '過去看', ok: '知道了', open: '打開小屋', free: '讓它走動', pets: '桌面寵物', size: '寵物大小', sizes: ['小', '中', '大'], away: '收起寵物', startup: '開機時自動執行', quit: '結束小屋' };
+const file = (path) => fileURLToPath(new URL(path, import.meta.url));
 
-export const dress = (p) => ({ ...p, text: p.text.replace('，', '，\n'), tone: TONES[tone(p.id)], hide: PARTS.filter((x) => !WEARS[p.pose].includes(x)) });
+export function dress({ id, source, name, pose, text, label, link }) {
+  const p = { id, source, name, pose, text: text?.replace('，', '，\n') ?? '', link, tone: TONES[tone(id)], hide: PARTS.filter((x) => !WEARS[pose].includes(x)),
+    tip: [name, label, link ? '點一下過去看，按住可以搬' : '點一下打開小屋，按住可以搬'].filter(Boolean).join('\n') };
+  return { ...p, key: JSON.stringify(p) }; // the window redraws a character only when this changes
+}
+// On the desktop they walk, so they get feet.
+const withFeet = (svg, color) => svg.replace('>', `><ellipse class="foot-a" cx="50" cy="146" rx="13" ry="6" fill="${color}"/><ellipse class="foot-b" cx="90" cy="146" rx="13" ry="6" fill="${color}"/>`);
 export const toLine = (msg) => `${JSON.stringify(msg).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}\n`;
 
-/** Returns { show(people), close() }, or null where there is no Windows desktop. */
-export function startPet({ onSeen, onGone }) {
+/** Returns { show(people, on), call(person), close() }, or null where there is no Windows desktop. */
+export function startPet({ spots = {}, size = SIZES[1], onSeen, onOpen = () => {}, onSwitch = () => {}, onPlace = () => {}, onSize = () => {}, onQuit = () => {}, onGone }) {
   if (process.platform !== 'win32') return null;
   const exe = join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
   const child = spawn(exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', SCRIPT], { windowsHide: true, stdio: ['pipe', 'pipe', process.env.AGENT_CABIN_DEBUG ? 'inherit' : 'ignore'] });
   let closing = false, last = '', rest = '';
   const gone = () => { if (!closing) { closing = true; onGone(); } };
+  const send = (line) => { if (!closing) child.stdin.write(line); };
   child.on('error', gone).on('exit', gone);
   child.stdin.on('error', () => {});
   child.stdout.setEncoding('utf8').on('data', (d) => {
     const lines = (rest + d).split('\n');
     rest = lines.pop();
-    for (const line of lines) try { const { seen } = JSON.parse(line); if (typeof seen === 'string') onSeen(seen); } catch { /* not ours */ }
+    for (const line of lines) {
+      let m;
+      try { m = JSON.parse(line); } catch { continue; } // not ours
+      if (typeof m?.seen === 'string') onSeen(m.seen);
+      if (typeof m?.on === 'boolean') onSwitch(m.on);
+      if (typeof m?.place === 'string') onPlace(m.place, m.spot);
+      if (Number.isFinite(m?.size)) onSize(m.size);
+      if (m?.open) onOpen();
+      if (m?.quit) onQuit();
+    }
   });
-  child.stdin.write(toLine({ drawings: { claude: DRAW.claude, codex: DRAW.codex }, labels: { go: '過去看', ok: '知道了' } }));
+  send(toLine({ drawings: { claude: withFeet(DRAW.claude, '#A8512C'), codex: withFeet(DRAW.codex, '#2F8F7A') }, labels: LABELS, size, sizes: SIZES,
+    spots: Object.entries(spots).map(([id, s]) => ({ id, ...s })),
+    start: { exe: process.execPath, args: `"${file('./launch.mjs')}" --no-window`, dir: file('..'), icon: file('../public/icon.ico') } }));
   return {
-    show(people) {
-      const line = toLine({ people: people.map(dress) });
-      if (!closing && line !== last) child.stdin.write(last = line);
+    show(people, on = true) {
+      const line = toLine({ people: people.map(dress), on });
+      if (line !== last) send(last = line);
     },
+    /** Rings. With a person, also shows a Windows notification, for when nobody is on the desktop to say it. */
+    call(person) { send(toLine({ ring: !person, tell: person && { name: person.name, text: person.text } })); },
     close() { closing = true; child.stdin.end(); },
   };
 }

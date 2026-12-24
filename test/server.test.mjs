@@ -134,7 +134,7 @@ test('狀態列顯示剩餘量並交給小屋', async (t) => {
 
 function fakePet() {
   const pets = [];
-  const makePet = (on) => { const p = { ...on, shown: [], closed: false, show: (people) => { p.shown = people; }, close: () => { p.closed = true; } }; pets.push(p); return p; };
+  const makePet = (on) => { const p = { ...on, shown: [], calls: [], closed: false, show: (people) => { p.shown = people; }, call: (who) => { p.calls.push(who?.name ?? 'ring'); }, close: () => { p.closed = true; } }; pets.push(p); return p; };
   return { pets, makePet };
 }
 
@@ -143,19 +143,21 @@ test('等你的角色會到桌面；在桌面按過就放下，也可以關掉',
   const c = await cabin(t, undefined, { makePet });
   assert.equal(c.view().desk, 'on');
   await call(c.port, { headers: mine, body: event() });
-  assert.deepEqual(pets[0].shown, []);
+  assert.equal(pets[0].shown[0].pose, 'working', '沒開視窗時，工作中的也在桌面');
   await call(c.port, { headers: mine, body: event({ event: 'PermissionRequest', tool: 'Bash', at: Date.now() + 1 }) });
   assert.equal(pets[0].shown[0].text, '我想執行指令，請你同意或拒絕。');
   pets[0].onSeen('claude:s1');
-  assert.deepEqual(pets[0].shown, []);
+  assert.equal(pets[0].shown[0].text, null);
   assert.equal(c.view().sessions[0].acked, true);
+  await call(c.port, { headers: mine, body: event({ event: 'PermissionRequest', tool: 'Edit', at: Date.now() + 9000 }) });
+  assert.equal(pets[0].shown.length, 1);
   await call(c.port, { path: '/desk', headers: mine, body: '{"on":false}' });
-  assert.equal(pets[0].closed, true);
-  assert.equal(c.view().desk, 'off');
-  await call(c.port, { path: '/desk', headers: mine, body: '{"on":true}' });
-  assert.equal(pets.length, 2);
+  assert.deepEqual([c.view().desk, pets[0].shown, pets[0].closed], ['off', [], false], '寵物收起來，右下角的小圖示還在');
+  pets[0].onSwitch(true); // from the tray
+  assert.equal(c.view().desk, 'on');
+  assert.equal(pets[0].shown.length, 1);
   await c.close();
-  assert.equal(pets[1].closed, true);
+  assert.equal(pets[0].closed, true);
 });
 
 test('桌面角色壞掉時，小屋照常運作，改回用通知', async (t) => {
@@ -173,4 +175,77 @@ test('給桌面角色的文字全部轉成英數字元，送到 Windows 才不�
   assert.equal(p.name, '論文 🐱');
   assert.equal(p.hide.includes('arm-up'), false);
   assert.equal(p.hide.includes('p-check'), true);
+  for (const pose of ['working', 'idle', 'lost', 'seen', 'done', 'error']) assert.equal(dress({ id: 'claude:a', pose, name: 'x', text: null, label: 'y' }).text, '');
+});
+
+function openStream(port, id) {
+  return new Promise((ok) => {
+    const r = request({ host: '127.0.0.1', port, path: `/stream?w=${id}`, headers: { host: `127.0.0.1:${port}` } }, (res) => { res.resume(); ok(() => new Promise((done) => { res.on('close', done); r.destroy(); })); });
+    r.on('error', () => {});
+    r.end();
+  });
+}
+const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('看著小屋視窗時寵物回小屋；縮小或關掉視窗後又出來', async (t) => {
+  const { pets, makePet } = fakePet();
+  const c = await cabin(t, undefined, { makePet });
+  await call(c.port, { headers: mine, body: event() });
+  const visible = (w, on) => call(c.port, { path: '/visible', headers: mine, body: JSON.stringify({ w, on }) });
+  assert.equal(JSON.parse((await visible('nobody', true)).text).ok, false, '沒開的視窗不算');
+  const closeWindow = await openStream(c.port, 'win1');
+  await visible('win1', true);
+  assert.deepEqual(pets[0].shown, []);
+  await visible('win1', false);
+  assert.deepEqual(pets[0].shown, [], '剛切走先等一下');
+  await nap(2700);
+  assert.equal(pets[0].shown.length, 1);
+  await visible('win1', true);
+  await closeWindow();
+  await nap(2700);
+  assert.equal(pets[0].shown.length, 1);
+});
+
+test('從小圖示可以打開視窗和結束小屋；靜音和位置會記住', async (t) => {
+  const { pets, makePet } = fakePet();
+  const opened = [];
+  let ended = false;
+  const c = await cabin(t, undefined, { makePet, open: (u) => opened.push(u), onClose: () => { ended = true; } });
+  pets[0].onOpen();
+  assert.deepEqual(opened, [`http://127.0.0.1:${c.port}/`]);
+  await call(c.port, { headers: mine, body: event() });
+  pets[0].onPlace('claude:s1', { x: -300, y: 500, junk: 1 });
+  pets[0].onPlace('claude:gone', { x: 1, y: 1 });
+  pets[0].onSize(66);
+  pets[0].onSize(9999);
+  await call(c.port, { path: '/mute', headers: mine, body: '{"on":true}' });
+  await pets[0].onQuit();
+  assert.equal(ended, true);
+  assert.equal(pets[0].closed, true);
+  const kept = JSON.parse(readFileSync(join(c.home, '.agent-cabin', 'data', 'state.json'), 'utf8'));
+  assert.deepEqual([kept.muted, kept.petSpots, kept.petSize, kept.desk], [true, { 'claude:s1': { x: -300, y: 500 } }, 66, true], '離開的人不留位置，看不懂的大小不收');
+  const again = await cabin(t, c.home, { makePet });
+  assert.deepEqual([pets[1].spots, pets[1].size], [{ 'claude:s1': { x: -300, y: 500 } }, 66]);
+  pets[1].onPlace('claude:s1', null);
+  await again.close();
+  assert.deepEqual(JSON.parse(readFileSync(join(c.home, '.agent-cabin', 'data', 'state.json'), 'utf8')).petSpots, {}, '讓它走動後就不記位置');
+});
+
+test('沒開視窗時由桌面這邊叫人：響一聲；寵物收起來就用 Windows 通知；靜音就不叫', async (t) => {
+  const { pets, makePet } = fakePet();
+  const c = await cabin(t, undefined, { makePet });
+  const ask = (session, x) => call(c.port, { headers: mine, body: event({ session, event: 'PermissionRequest', tool: 'Bash', at: Date.now(), ...x }) });
+  await ask('a');
+  await call(c.port, { headers: mine, body: event({ session: 'other' }) });
+  assert.deepEqual(pets[0].calls, ['ring'], '同一件事只叫一次');
+  await call(c.port, { path: '/desk', headers: mine, body: '{"on":false}' });
+  assert.equal(pets[0].calls.length, 1);
+  await ask('b');
+  assert.deepEqual([pets[0].calls.length, pets[0].calls[1] === 'ring'], [2, false]);
+  await call(c.port, { path: '/mute', headers: mine, body: '{"on":true}' });
+  await ask('c');
+  await openStream(c.port, 'w');
+  await call(c.port, { path: '/mute', headers: mine, body: '{"on":false}' });
+  await ask('d');
+  assert.equal(pets[0].calls.length, 2, '靜音，或視窗開著會自己響');
 });

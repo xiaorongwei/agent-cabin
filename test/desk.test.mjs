@@ -76,3 +76,42 @@ test('在忙、閒著、沒消息的都留在小屋裡', () => {
   const d = createDesk();
   for (const s of ['working', 'idle', 'lost']) assert.deepEqual(d.view([person(s)], T0 + SETTLE * 9), []);
 });
+
+const outside = { indoors: false };
+test('在背景時全部的人都在桌面：忙的打電腦、沒事的喝茶，都不說話', () => {
+  const d = createDesk();
+  const all = [person('working', { id: 'a' }), person('idle', { id: 'b' }), person('lost', { id: 'c' }), person('done', { id: 'd' })];
+  const out = d.view(all, T0, outside);
+  assert.deepEqual(Object.fromEntries(out.map((p) => [p.id, p.pose])), { a: 'working', b: 'idle', c: 'lost', d: 'done' });
+  assert.equal(out.every((p) => p.text === null), true);
+  assert.equal(out.find((p) => p.id === 'a').label, 'Claude，工作中');
+  assert.deepEqual(d.view(all, T0 + 1, { indoors: true }), [], '打開視窗就回小屋');
+});
+
+test('在背景做完時先說一聲，之後安靜留在桌面', () => {
+  const d = createDesk();
+  d.view([person('working')], T0, outside);
+  d.view([person('done')], T0 + 1000, outside);
+  assert.equal(d.view([person('done')], T0 + 1000 + SETTLE, outside)[0].text, '我做完了！');
+  const [p] = d.view([person('done')], T0 + 1000 + SETTLE + DONE_STAYS, outside);
+  assert.deepEqual([p.pose, p.text], ['done', null]);
+});
+
+test('按過知道了的，在背景時放下手但還留在桌面', () => {
+  const [p] = createDesk().view([asking('Bash', { acked: true })], T0, outside);
+  assert.deepEqual([p.pose, p.text, p.label], ['seen', null, 'Claude，還在等你']);
+});
+
+test('桌面最多六個，需要你的和在忙的優先', () => {
+  const list = [...'abcdef'].map((id) => person('idle', { id })).concat(person('working', { id: 'w' }), asking('Bash', { id: 'q' }));
+  const out = createDesk().view(list, T0, outside);
+  assert.equal(out.length, 6);
+  assert.deepEqual(out.slice(0, 2).map((p) => p.id), ['q', 'w']);
+});
+
+test('等你時叫一聲，五分鐘還沒處理再叫一聲', () => {
+  const d = createDesk();
+  assert.equal(d.view([asking('Bash')], T0)[0].calls, 1);
+  assert.equal(d.view([asking('Bash')], T0 + 5 * 60_000)[0].calls, 2);
+  assert.equal(d.view([person('working')], T0 + 5 * 60_001, outside)[0].calls, 0);
+});

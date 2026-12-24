@@ -1,8 +1,14 @@
-// Decides who walks out onto the desktop, and what they say. No I/O here, so every rule can be tested.
+// Decides who is out on the desktop, and what they say. No I/O here, so every rule can be tested.
+// While you look at the cabin window, only those with something to tell you come out. Otherwise everyone is out as a pet.
 
 export const SETTLE = 2500; // some agents stop for a moment and then carry on
-export const DONE_STAYS = 15_000;
-const MAX = 4;
+export const DONE_STAYS = 15_000; // how long "done" is said out loud
+const REMIND_AFTER = 5 * 60_000;
+const MAX_CALLING = 4;
+const MAX_PETS = 6;
+const APP = { claude: 'Claude', codex: 'Codex' };
+const LABEL = { working: '工作中', idle: '閒著', lost: '沒消息', done: '做完了', error: '出錯了', seen: '還在等你', ask: '在等你' };
+const RANK = { ask: 0, error: 1, seen: 3, working: 3, done: 4, lost: 5, idle: 6 };
 
 const JOBS = [
   [/^(Bash|PowerShell|Monitor|shell|exec_command)$/i, '執行指令'],
@@ -22,7 +28,7 @@ export function createDesk() {
   let before = null; // id -> { status, since }
 
   return {
-    view(sessions, now) {
+    view(sessions, now, { indoors = true } = {}) {
       const first = !before;
       const seen = new Map();
       const out = [];
@@ -31,14 +37,16 @@ export function createDesk() {
         const since = old?.status === s.status ? old.since : first ? -Infinity : now; // already so when the cabin opened: old news
         seen.set(s.id, { status: s.status, since });
         const waited = now - since;
-        const show = (pose, text) => out.push({ id: s.id, source: s.source, name: s.name, pose, text, link: s.link });
-        if (s.status === 'waiting' && !s.acked) show('ask', asks(s));
-        else if (s.status === 'error' && waited >= SETTLE && waited < Infinity) show('error', '我出錯停下來了，請你來看看。');
-        else if (s.status === 'done' && waited >= SETTLE && waited < SETTLE + DONE_STAYS) show('done', '我做完了！');
+        const pose = s.status === 'waiting' ? (s.acked ? 'seen' : 'ask') : s.status;
+        let text = null, calls = 0;
+        if (pose === 'ask') { text = asks(s); calls = now - s.waitingSince >= REMIND_AFTER ? 2 : 1; }
+        else if (pose === 'error' && waited >= SETTLE && waited < Infinity) text = '我出錯停下來了，請你來看看。';
+        else if (pose === 'done' && waited >= SETTLE && waited < SETTLE + DONE_STAYS) text = '我做完了！';
+        if (text || !indoors) out.push({ id: s.id, source: s.source, name: s.name, pose, text, calls, label: `${APP[s.source]}，${LABEL[pose]}`, link: s.link });
       }
       before = seen;
-      const rank = { ask: 0, error: 1, done: 2 };
-      return out.sort((a, b) => rank[a.pose] - rank[b.pose]).slice(0, MAX);
+      const rank = (p) => (p.text && p.pose === 'done' ? 2 : RANK[p.pose]);
+      return out.sort((a, b) => rank(a) - rank(b)).slice(0, indoors ? MAX_CALLING : MAX_PETS);
     },
   };
 }
