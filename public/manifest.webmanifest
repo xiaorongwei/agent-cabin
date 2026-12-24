@@ -1,0 +1,1 @@
+{ "name": "Agent 小屋", "short_name": "Agent 小屋", "start_url": "/", "display": "standalone", "background_color": "#ead9bd", "theme_color": "#ead9bd", "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

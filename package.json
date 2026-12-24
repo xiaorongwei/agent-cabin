@@ -1,0 +1,15 @@
+{
+  "name": "agent-cabin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Agent 小屋：一眼看到 Claude、Codex 和本地模型的狀態",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/launch.mjs",
+    "server": "node src/server.mjs",
+    "test": "node --test",
+    "install-hooks": "node src/setup.mjs install",
+    "uninstall-hooks": "node src/setup.mjs uninstall"
+  }
+}

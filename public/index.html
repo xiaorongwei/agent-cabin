@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent 小屋</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <h1>Agent 小屋</h1>
+  <p id="summary" aria-live="polite"></p>
+  <div class="tools">
+    <button id="allow" type="button" hidden>開啟 Windows 通知</button>
+    <button id="desk" type="button" aria-pressed="false" hidden>角色到桌面</button>
+    <button id="mute" type="button" aria-pressed="false">靜音</button>
+  </div>
+</header>
+
+<main>
+  <section class="room studio" aria-labelledby="studio-title">
+    <div class="wall">
+      <h2 id="studio-title">工作室</h2>
+      <div class="boards">
+        <div class="board" id="usage-claude"></div>
+        <div class="board" id="usage-codex"></div>
+      </div>
+      <svg class="window" viewBox="0 0 96 76" aria-hidden="true"><rect x="3" y="3" width="90" height="66" rx="6" fill="#BFE3F2" stroke="#8C5E38" stroke-width="5"/><circle cx="72" cy="22" r="8" fill="#FFE08A"/><path d="M10 60Q24 44 40 56Q56 42 86 58V66H10Z" fill="#8FC98A"/><path d="M48 3V69M3 36H93" stroke="#8C5E38" stroke-width="3"/><path d="M0 71H96" stroke="#8C5E38" stroke-width="7"/></svg>
+    </div>
+    <div class="floor">
+      <ul class="people" id="people"></ul>
+      <p class="empty" id="empty" hidden>還沒有人在。到 Claude 或 Codex 送出一則訊息，角色就會走進來。</p>
+      <button class="more" id="more" type="button" hidden></button>
+      <button class="more" id="asked" type="button" hidden></button>
+    </div>
+  </section>
+
+  <section class="room lab" aria-labelledby="lab-title">
+    <div class="wall">
+      <h2 id="lab-title">本地模型房</h2>
+      <p class="note" id="lab-note"></p>
+      <svg class="window" viewBox="0 0 96 76" aria-hidden="true"><rect x="3" y="3" width="90" height="66" rx="6" fill="#2B3F5C" stroke="#4F6B88" stroke-width="5"/><path d="M62 16a14 14 0 1 0 12 24a16 16 0 0 1 -12 -24Z" fill="#FFE9A8"/><g fill="#FFFFFF"><circle cx="20" cy="20" r="2"/><circle cx="34" cy="42" r="1.6"/><circle cx="24" cy="54" r="1.3"/></g><path d="M0 71H96" stroke="#4F6B88" stroke-width="7"/></svg>
+    </div>
+    <div class="floor">
+      <ul class="people" id="models"></ul>
+      <button class="more" id="dorm" type="button" hidden></button>
+    </div>
+  </section>
+</main>
+
+<div class="lost" id="disconnected" role="alert" hidden>
+  <p><strong>小屋程式停了</strong><br>關掉這個視窗，再點兩下桌面的「Agent 小屋」。</p>
+</div>
+
+<dialog id="card" aria-labelledby="card-title">
+  <form method="dialog"><button class="close" aria-label="關閉">關閉</button></form>
+  <h2 id="card-title"></h2>
+  <div id="card-body"></div>
+</dialog>
+<p id="toast" class="toast" role="status" hidden></p>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

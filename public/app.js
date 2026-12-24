@@ -1,0 +1,277 @@
+import { draw } from './characters.js';
+
+const MAX_PEOPLE = 8;
+const REMIND_AFTER = 5 * 60_000;
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const APP = { claude: 'Claude', codex: 'Codex' };
+
+let view = null;
+let muted = localStorage.getItem('muted') === '1';
+let openCard = null;
+const reminded = new Map(); // waiting request -> how many times we called you
+const quotaWarned = new Set(JSON.parse(localStorage.getItem('quotaWarned') || '[]'));
+
+// ---- words ----
+function ago(ms) {
+  const m = Math.floor(ms / 60_000);
+  if (m < 1) return '不到 1 分鐘';
+  if (m < 60) return `${m} 分鐘`;
+  return m < 1440 ? `${Math.floor(m / 60)} 小時` : `${Math.floor(m / 1440)} 天`;
+}
+function when(t) {
+  const d = new Date(t), now = new Date();
+  const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000);
+  const day = days === 0 ? '今天' : days === 1 ? '明天' : `${d.getMonth() + 1}/${d.getDate()}`;
+  return `${day} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+const tokenText = (n) => (n == null ? '不知道' : n >= 1e8 ? `${(n / 1e8).toFixed(1)} 億` : n >= 1e4 ? `${(n / 1e4).toFixed(n >= 1e6 ? 0 : 1)} 萬` : String(n));
+const size = (b) => `${(b / 1e9).toFixed(1)} GB`;
+function doing(s) {
+  if (s.status === 'waiting') return s.acked ? '你看過了，還沒處理' : Date.now() - s.waitingSince < 60_000 ? '剛開始等你' : `已經等了 ${ago(Date.now() - s.waitingSince)}`;
+  return { working: '工作中', done: '做完了', idle: '閒著', error: '出錯了', lost: `${ago(Date.now() - s.lastAt)}沒消息` }[s.status];
+}
+function modelDoing(m) {
+  if (m.status === 'awake') return m.memory ? `醒著，用 ${size(m.memory)}` : '醒著';
+  if (m.status === 'justDone') return m.tookMs ? `剛做完，花 ${Math.max(1, Math.round(m.tookMs / 1000))} 秒` : '剛做完';
+  if (m.lastUsedAt) return `${ago(Date.now() - m.lastUsedAt)}前用過`;
+  return view.models.viaRouter ? '沒有使用紀錄' : '睡覺';
+}
+
+// ---- talking to the cabin ----
+const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-cabin': '1' }, body: JSON.stringify(body) }).catch(() => toast('小屋沒有回應，請再試一次。'));
+
+let toastTimer;
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 4500);
+}
+
+// ---- calling you ----
+let audio;
+addEventListener('pointerdown', () => { audio ??= new AudioContext(); audio.resume(); });
+function ring() {
+  if (muted || !audio) return;
+  [[660, 0], [880, 0.16]].forEach(([f, t]) => {
+    const o = audio.createOscillator(), g = audio.createGain(), at = audio.currentTime + t;
+    o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(0.18, at + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.35);
+    o.connect(g).connect(audio.destination);
+    o.start(at);
+    o.stop(at + 0.4);
+  });
+}
+function call(title, body, tag, link, onDesktop = false) {
+  ring();
+  if (onDesktop || muted || !('Notification' in window) || Notification.permission !== 'granted') return;
+  const n = new Notification(title, { body, tag, renotify: true, icon: '/icon.svg', silent: true });
+  n.onclick = () => { window.focus(); if (link) location.href = link; n.close(); };
+}
+function remind(first) {
+  const alive = new Set();
+  for (const s of view.sessions) {
+    if (s.status !== 'waiting') continue;
+    const key = `${s.id}@${s.waitingSince}`;
+    alive.add(key);
+    const times = reminded.get(key) ?? 0;
+    const old = Date.now() - s.waitingSince >= REMIND_AFTER;
+    if (s.acked) { reminded.set(key, 2); continue; }
+    if (first && !times && !old) { reminded.set(key, 1); continue; } // already there when the window opened
+    if (times === 0 || (times === 1 && old)) {
+      reminded.set(key, times === 0 && !old ? 1 : 2);
+      call(`${s.name} 在等你`, s.waitingFor === 'question' ? `${APP[s.source]} 有問題要問你` : `${APP[s.source]} 要你審核`, s.id, s.link, view.desk === 'on'); // the character itself is already telling you
+    }
+  }
+  for (const k of reminded.keys()) if (!alive.has(k)) reminded.delete(k);
+
+  for (const [who, u] of Object.entries(view.usage)) {
+    for (const w of u?.windows ?? []) {
+      const key = `${who}|${w.label}|${w.resetsAt}`;
+      if (w.state !== 'ok' || w.left >= 10 || quotaWarned.has(key)) continue;
+      quotaWarned.add(key);
+      localStorage.setItem('quotaWarned', JSON.stringify([...quotaWarned].slice(-20)));
+      call(`${APP[who]} 快用完了`, `${w.label}額度剩 ${w.left}%，${when(w.resetsAt)} 重置`, key, null);
+    }
+  }
+}
+
+// ---- drawing ----
+function reconcile(list, items, make, update) {
+  const have = new Map([...list.children].map((n) => [n.dataset.id, n]));
+  items.forEach((item, i) => {
+    const id = item.id ?? item.name;
+    let n = have.get(id);
+    if (!n) { n = make(item); n.dataset.id = id; }
+    have.delete(id);
+    update(n, item);
+    if (list.children[i] !== n) list.insertBefore(n, list.children[i] ?? null);
+  });
+  for (const n of have.values()) n.remove();
+}
+const setText = (n, t) => { if (n.textContent !== t) n.textContent = t; };
+
+function go(s) {
+  post('/seen', { id: s.id });
+  if (!s.link) toast(`「${s.name}」在終端機裡，請自己切過去。`);
+}
+function makePerson(s) {
+  const main = el(s.link ? 'a' : 'button', { className: 'main' }, draw(s.source, s.id), el('span', { className: 'tag' }, el('span', { className: 'name' }), el('span', { className: 'say' })));
+  const li = el('li', { className: 'person' }, el('span', { className: 'bubble' }), main, el('button', { className: 'info', type: 'button', textContent: '⋯' }));
+  main.addEventListener('click', () => go(view.sessions.find((x) => x.id === s.id) ?? s));
+  li.querySelector('.info').addEventListener('click', () => showPerson(s.id));
+  return li;
+}
+function updatePerson(li, s) {
+  li.dataset.status = s.status;
+  li.classList.toggle('acked', s.acked);
+  const main = li.querySelector('.main');
+  if (s.link && main.tagName === 'A' && main.getAttribute('href') !== s.link) main.href = s.link;
+  setText(li.querySelector('.name'), s.name);
+  setText(li.querySelector('.say'), s.status === 'waiting' || s.status === 'lost' ? doing(s) : `${APP[s.source]}，${doing(s)}`);
+  setText(li.querySelector('.bubble'), s.acked ? '等你處理' : s.waitingFor === 'question' ? '有問題問你' : '等你審核');
+  li.querySelector('.info').setAttribute('aria-label', `${s.name} 的資料`);
+}
+function makeModel(m) {
+  const main = el('button', { className: 'main', type: 'button' }, draw('model', m.name), el('span', { className: 'tag' }, el('span', { className: 'name' }), el('span', { className: 'say' })));
+  main.addEventListener('click', () => showModel(m.name));
+  return el('li', { className: 'person' }, main);
+}
+function updateModel(li, m) {
+  li.dataset.status = m.status;
+  setText(li.querySelector('.name'), m.name.replace(/^.*\//, '').replace(/:latest$/, ''));
+  setText(li.querySelector('.say'), modelDoing(m));
+}
+function drawBoard(box, name, u) {
+  const age = u ? Date.now() - u.at : 0;
+  const parts = [el('header', {}, el('h3', { textContent: name }), el('small', { textContent: !u ? '' : age < 120_000 ? '剛剛更新' : `${ago(age)}前的資料` }))];
+  if (!u) parts.push(el('p', { className: 'quota detail', textContent: name === 'Claude' ? '剩餘量：不知道。桌面版拿不到這個數字，要在終端機執行 claude，登入後說一句話才會更新。' : '剩餘量：不知道。用一次 Codex 之後就會出現。' }));
+  for (const w of u?.windows ?? []) {
+    const bar = el('i');
+    bar.style.width = `${w.left ?? 0}%`;
+    const kind = w.state === 'reset' ? ' was-reset' : w.left < 10 ? ' empty-soon' : w.left < 20 ? ' low' : '';
+    parts.push(el('div', { className: `quota${kind}` },
+      el('div', { className: 'line' }, el('span', { textContent: w.label }), el('strong', { textContent: w.state === 'reset' ? '已重置' : `剩 ${w.left}%` })),
+      el('div', { className: 'bar', ariaHidden: 'true' }, bar),
+      el('p', { className: 'detail', textContent: w.state === 'reset' ? '下次使用後更新' : `已用 ${w.used}%，${when(w.resetsAt)} 重置` })));
+  }
+  box.replaceChildren(...parts);
+}
+
+// ---- how often you were asked ----
+const COUNT_DAYS = 7;
+const total = (d, kind) => d.claude[kind] + d.codex[kind];
+const sum = (days, kind) => days.reduce((n, d) => n + total(d, kind), 0);
+function showAsked() {
+  openCard = showAsked;
+  const days = view.asked.slice(-COUNT_DAYS);
+  showCard('找過你幾次',
+    el('p', { className: 'note', textContent: view.asked.length >= COUNT_DAYS ? '已經數滿 7 天。審核很多的話，就值得在小屋加上同意和拒絕按鈕。' : `數了 ${days.length} 天，滿 7 天再決定要不要加上同意和拒絕按鈕。` }),
+    el('ul', { className: 'rows' }, ...days.toReversed().map((d) => row(`${Number(d.day.slice(5, 7))}/${Number(d.day.slice(8))}`, `審核 ${total(d, 'approval')} 次（Claude ${d.claude.approval}，Codex ${d.codex.approval}），問題 ${total(d, 'question')} 次`, ''))),
+    el('p', { className: 'note', textContent: '只算小屋開著的時候，沒開的日子不列。只記次數，不記內容。' }));
+}
+$('asked').addEventListener('click', showAsked);
+
+function render() {
+  if (!view) return;
+  const { sessions, models, usage } = view;
+  const waiting = sessions.filter((s) => s.status === 'waiting').length;
+  const working = sessions.filter((s) => s.status === 'working').length;
+  const text = [waiting && `${waiting} 個等你`, working && `${working} 個工作中`].filter(Boolean).join('，') || (sessions.length ? '目前沒有人在忙' : '');
+  setText($('summary'), text);
+  $('summary').classList.toggle('urgent', waiting > 0);
+  document.title = waiting ? `(${waiting}) 等你 · Agent 小屋` : 'Agent 小屋';
+
+  drawBoard($('usage-claude'), 'Claude', usage.claude);
+  drawBoard($('usage-codex'), 'Codex', usage.codex);
+  reconcile($('people'), sessions.slice(0, MAX_PEOPLE), makePerson, updatePerson);
+  $('empty').hidden = sessions.length > 0;
+  $('more').hidden = sessions.length <= MAX_PEOPLE;
+  setText($('more'), `還有 ${sessions.length - MAX_PEOPLE} 個`);
+
+  const days = view.asked.slice(-COUNT_DAYS);
+  $('asked').hidden = !days.length;
+  setText($('asked'), `找過你：審核 ${sum(days, 'approval')} 次，問題 ${sum(days, 'question')} 次（數了 ${days.length} 天）`);
+
+  setText($('lab-note'), models.status === 'loading' ? '正在找模型…' : models.status === 'offline' ? '連不到 Ollama，模型的狀態可能不是最新的。'
+    : models.status === 'partial' ? '連不到 Ollama，只看得到另一個引擎的模型。' : models.viaRouter ? 'PAIR 等模型做完才會回報，所以看不到「正在回答」。' : '');
+  reconcile($('models'), models.shown, makeModel, updateModel);
+  $('dorm').hidden = !models.dorm.length;
+  setText($('dorm'), `宿舍：其他 ${models.dorm.length} 個模型`);
+}
+
+// ---- cards ----
+function showCard(title, ...body) {
+  $('card-title').textContent = title;
+  $('card-body').replaceChildren(...body);
+  if (!$('card').open) $('card').showModal();
+}
+const facts = (rows) => el('dl', {}, ...rows.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]));
+function showPerson(id) {
+  const s = view.sessions.find((x) => x.id === id);
+  if (!s) return;
+  const input = el('input', { id: 'rename', value: s.renamed ? s.name : '', placeholder: s.name, maxLength: 40 });
+  const form = el('form', { className: 'field' }, el('label', { htmlFor: 'rename', textContent: '改名字（留空就用資料夾名稱）' }), input, el('button', { textContent: '存起來' }));
+  form.addEventListener('submit', (e) => { e.preventDefault(); post('/rename', { id, name: input.value }); $('card').close(); });
+  const home = el('button', { type: 'button', className: 'home', textContent: '讓它回家' });
+  home.title = '先從小屋收起來，對話不受影響。它再有動靜就會回來。';
+  home.addEventListener('click', () => { post('/home', { id }); $('card').close(); });
+  showCard(s.name, facts([['程式', APP[s.source]], ['狀態', doing(s)], ['資料夾', s.folder], ['用了多少 token', tokenText(s.tokens)], ['最後動靜', `${ago(Date.now() - s.lastAt)}前`]]), form, home);
+}
+function pinButton(m, after) {
+  const b = el('button', { type: 'button', textContent: m.pinned ? '取消釘選' : '釘選' });
+  b.addEventListener('click', async () => { await post('/pin', { name: m.name, on: !m.pinned }); after(); });
+  return b;
+}
+function showModel(name) {
+  const m = [...view.models.shown, ...view.models.dorm].find((x) => x.name === name);
+  if (!m) return;
+  showCard(m.name, facts([['狀態', modelDoing(m)], ['最後使用', m.lastUsedAt ? when(m.lastUsedAt) : '沒有紀錄'], ['佔用記憶體', m.memory ? size(m.memory) : '不知道']]), pinButton(m, () => $('card').close()));
+}
+const row = (name, small, action) => el('li', {}, el('span', { textContent: name }, el('small', { textContent: small })), action);
+function showDorm() {
+  openCard = showDorm;
+  showCard('宿舍', el('ul', { className: 'rows' }, ...view.models.dorm.map((m) => row(m.name, modelDoing(m), pinButton(m, () => {})))));
+}
+function showMore() {
+  openCard = showMore;
+  showCard('其他人', el('ul', { className: 'rows' }, ...view.sessions.slice(MAX_PEOPLE).map((s) => {
+    const b = el('button', { type: 'button', textContent: '看資料' });
+    b.addEventListener('click', () => { openCard = null; showPerson(s.id); });
+    return row(s.name, `${APP[s.source]}，${doing(s)}`, b);
+  })));
+}
+$('card').addEventListener('close', () => { openCard = null; });
+$('dorm').addEventListener('click', showDorm);
+$('more').addEventListener('click', showMore);
+
+// ---- buttons ----
+function drawTools() {
+  $('mute').setAttribute('aria-pressed', String(muted));
+  $('mute').textContent = muted ? '已靜音' : '靜音';
+  $('desk').hidden = !view || view.desk === 'none';
+  $('desk').setAttribute('aria-pressed', String(view?.desk === 'on'));
+  $('allow').hidden = !('Notification' in window) || Notification.permission !== 'default';
+}
+$('mute').addEventListener('click', () => { muted = !muted; localStorage.setItem('muted', muted ? '1' : '0'); drawTools(); if (!muted) ring(); });
+$('desk').addEventListener('click', () => post('/desk', { on: view.desk !== 'on' }));
+$('allow').addEventListener('click', async () => { await Notification.requestPermission(); drawTools(); });
+drawTools();
+
+// ---- live updates ----
+let downTimer = null;
+const stream = new EventSource('/stream');
+stream.onopen = () => { clearTimeout(downTimer); downTimer = null; $('disconnected').hidden = true; };
+stream.onerror = () => { downTimer ??= setTimeout(() => { $('disconnected').hidden = false; }, 8000); };
+stream.onmessage = (e) => {
+  const first = !view;
+  view = JSON.parse(e.data);
+  render();
+  drawTools();
+  remind(first);
+  if (openCard && $('card').open) openCard();
+};
+setInterval(() => { if (view) { render(); remind(false); } }, 5000);
