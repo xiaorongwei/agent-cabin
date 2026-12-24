@@ -11,12 +11,14 @@ import { createModels } from './models.mjs';
 import { createDesk } from './desk.mjs';
 import { SIZES, startPet } from './pet.mjs';
 import { openWindow } from './window.mjs';
+import { LOW, lowQuota } from '../public/words.js';
 
 export const PORT = 4777;
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const FILES = {
   '/': ['index.html', 'text/html'], '/style.css': ['style.css', 'text/css'], '/app.js': ['app.js', 'text/javascript'],
   '/characters.js': ['characters.js', 'text/javascript'], '/icon.svg': ['icon.svg', 'image/svg+xml'], '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
+  '/words.js': ['words.js', 'text/javascript'],
 };
 const SECURITY = {
   'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -51,6 +53,7 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
   let heard = new Map(), muted = saved?.muted === true, lastLook = 0;
   const isSpot = (s) => Number.isFinite(s?.x) && Number.isFinite(s?.y);
   const petSpots = new Map(Object.entries(saved?.petSpots ?? {}).filter(([, s]) => isSpot(s))); // where you put each character
+  const quotaWarned = new Set(Array.isArray(saved?.quotaWarned) ? saved.quotaWarned : []);
   let petSize = SIZES.includes(saved?.petSize) ? saved.petSize : SIZES[1];
   let lastSent = '', saveTimer = null, closeTimer = null, closed = false;
 
@@ -88,10 +91,20 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
   function updateDesk(now = Date.now()) {
     if (looking.size) lastLook = now;
     const people = desk.view(state.snapshot(now).sessions, now, { indoors: now - lastLook < LOOK_AWAY });
-    pet?.show(petOn ? people : [], petOn);
+    const limits = { claude: viewLimits(claudeLimits, now), codex: viewLimits(codexLimits, now) };
+    pet?.show(petOn ? people.map((p) => ({ ...p, tokens: tokens.get(p.id) ?? null })) : [], petOn, limits);
     const caller = people.find((p) => p.calls > (heard.get(p.id) ?? 0));
     heard = new Map(people.map((p) => [p.id, p.calls]));
     if (caller && !muted && !windows.size) pet?.call(petOn ? null : caller); // an open window makes its own sound
+    for (const [who, u] of Object.entries(limits)) {
+      for (const w of u?.windows ?? []) {
+        const key = `${who}|${w.label}|${w.resetsAt}`;
+        if (w.state !== 'ok' || w.left >= LOW || quotaWarned.has(key)) continue;
+        quotaWarned.add(key);
+        saveTimer ??= setTimeout(saveNow, 1000);
+        if (!muted && !windows.size) pet?.call(lowQuota(who, w)); // an open window says it itself
+      }
+    }
   }
   function broadcast() {
     const text = JSON.stringify(view());
@@ -106,7 +119,7 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
     for (const id of petSpots.keys()) if (!here.has(id)) petSpots.delete(id);
     try {
       mkdirSync(dataDir, { recursive: true });
-      writeFileSync(`${dataFile}.tmp`, JSON.stringify({ ...state.save(), pinned: [...pinned], claudeLimits, desk: petOn, muted, petSpots: Object.fromEntries(petSpots), petSize }));
+      writeFileSync(`${dataFile}.tmp`, JSON.stringify({ ...state.save(), pinned: [...pinned], claudeLimits, desk: petOn, muted, petSpots: Object.fromEntries(petSpots), petSize, quotaWarned: [...quotaWarned].slice(-20) }));
       renameSync(`${dataFile}.tmp`, dataFile);
     } catch (e) { console.error('存檔失敗：', e.message); }
   }

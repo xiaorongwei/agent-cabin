@@ -1,10 +1,10 @@
 import { draw } from './characters.js';
+import { APP, LOW, ago, lowQuota, tokenText, when } from './words.js';
 
 const MAX_PEOPLE = 8;
 const REMIND_AFTER = 5 * 60_000;
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
-const APP = { claude: 'Claude', codex: 'Codex' };
 
 let view = null;
 let muted = false;
@@ -14,19 +14,6 @@ const reminded = new Map(); // waiting request -> how many times we called you
 const quotaWarned = new Set(JSON.parse(localStorage.getItem('quotaWarned') || '[]'));
 
 // ---- words ----
-function ago(ms) {
-  const m = Math.floor(ms / 60_000);
-  if (m < 1) return '不到 1 分鐘';
-  if (m < 60) return `${m} 分鐘`;
-  return m < 1440 ? `${Math.floor(m / 60)} 小時` : `${Math.floor(m / 1440)} 天`;
-}
-function when(t) {
-  const d = new Date(t), now = new Date();
-  const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000);
-  const day = days === 0 ? '今天' : days === 1 ? '明天' : `${d.getMonth() + 1}/${d.getDate()}`;
-  return `${day} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-const tokenText = (n) => (n == null ? '不知道' : n >= 1e8 ? `${(n / 1e8).toFixed(1)} 億` : n >= 1e4 ? `${(n / 1e4).toFixed(n >= 1e6 ? 0 : 1)} 萬` : String(n));
 const size = (b) => `${(b / 1e9).toFixed(1)} GB`;
 function doing(s) {
   if (s.status === 'waiting') return s.acked ? '你看過了，還沒處理' : Date.now() - s.waitingSince < 60_000 ? '剛開始等你' : `已經等了 ${ago(Date.now() - s.waitingSince)}`;
@@ -92,10 +79,12 @@ function remind(first) {
   for (const [who, u] of Object.entries(view.usage)) {
     for (const w of u?.windows ?? []) {
       const key = `${who}|${w.label}|${w.resetsAt}`;
-      if (w.state !== 'ok' || w.left >= 10 || quotaWarned.has(key)) continue;
+      if (w.state !== 'ok' || w.left >= LOW || quotaWarned.has(key)) continue;
       quotaWarned.add(key);
       localStorage.setItem('quotaWarned', JSON.stringify([...quotaWarned].slice(-20)));
-      call(`${APP[who]} 快用完了`, `${w.label}額度剩 ${w.left}%，${when(w.resetsAt)} 重置`, key, null);
+      if (first) continue; // the board in front of you already says it
+      const { name, text } = lowQuota(who, w);
+      call(name, text, key, null);
     }
   }
 }
@@ -153,7 +142,7 @@ function drawBoard(box, name, u) {
   for (const w of u?.windows ?? []) {
     const bar = el('i');
     bar.style.width = `${w.left ?? 0}%`;
-    const kind = w.state === 'reset' ? ' was-reset' : w.left < 10 ? ' empty-soon' : w.left < 20 ? ' low' : '';
+    const kind = w.state === 'reset' ? ' was-reset' : w.left < LOW ? ' empty-soon' : w.left < 20 ? ' low' : '';
     parts.push(el('div', { className: `quota${kind}` },
       el('div', { className: 'line' }, el('span', { textContent: w.label }), el('strong', { textContent: w.state === 'reset' ? '已重置' : `剩 ${w.left}%` })),
       el('div', { className: 'bar', ariaHidden: 'true' }, bar),

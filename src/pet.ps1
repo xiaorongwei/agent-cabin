@@ -41,7 +41,7 @@ $scale = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero).DpiX / 96
       </StackPanel>
     </Border>
     <Path x:Name="Tail" Data="M0,0 L7,8 L14,0" Fill="#FFFAF0" StrokeThickness="2" HorizontalAlignment="Center" Margin="0,-2,0,0"/>
-    <Viewbox x:Name="Body" HorizontalAlignment="Center" Cursor="Hand" RenderTransformOrigin="0.5,1" ToolTipService.InitialShowDelay="100"><Canvas x:Name="Figure" Width="140" Height="152"/></Viewbox>
+    <Viewbox x:Name="Body" HorizontalAlignment="Center" Cursor="Hand" RenderTransformOrigin="0.5,1" ToolTipService.InitialShowDelay="100" ToolTipService.ShowDuration="20000"><Canvas x:Name="Figure" Width="140" Height="152"/></Viewbox>
   </StackPanel>
 </Window>
 '@
@@ -294,7 +294,7 @@ function Update-Desk {
   foreach ($p in $show) {
     $e = $people[$p.id]
     if ($e -and $e.Leaving) { continue }  # comes back once it is out of sight
-    if (-not $e) { Add-Person $p } elseif ($e.P.key -ne $p.key) { Set-Person $e $p }
+    if (-not $e) { Add-Person $p } elseif ($e.P.key -ne $p.key) { Set-Person $e $p } elseif ($e.P.tip -ne $p.tip) { $e.P = $p; $e.Win.FindName('Body').ToolTip = $p.tip }
   }
   foreach ($e in @($people.Values)) {
     if ($e.Leaving) { continue }
@@ -318,6 +318,10 @@ function Add-Tray($start, $sizes) {
   $open = $menu.Items.Add($labels.open)
   $open.Font = New-Object Drawing.Font $open.Font, ([Drawing.FontStyle]::Bold)
   $open.Add_Click({ Send-Cabin @{ open = $true } })
+  [void]$menu.Items.Add('-')
+  $script:quotaItems = @(1..2 | ForEach-Object { $menu.Items.Add('') })  # what is left of Claude and Codex
+  foreach ($item in $quotaItems) { $item.Add_Click({ Send-Cabin @{ open = $true } }) }
+  [void]$menu.Items.Add('-')
   $script:petItem = $menu.Items.Add($labels.pets)
   $petItem.Add_Click({ Send-Cabin @{ on = -not $this.Checked } })
   $script:sizeItem = $menu.Items.Add($labels.size)
@@ -406,6 +410,8 @@ $timer.Add_Tick({
     if ($null -ne $msg.people) {
       $script:latest = @($msg.people)
       $petItem.Checked = $msg.on
+      if ($msg.quota.tip) { $tray.Text = $msg.quota.tip }
+      for ($i = 0; $i -lt 2; $i++) { $quotaItems[$i].Text = $msg.quota.lines[$i]; $quotaItems[$i].Visible = [bool]$msg.quota.lines[$i] }
       $script:due = $true
     }
     if ($msg.ring) { try { (New-Object Media.SoundPlayer (Join-Path $env:SystemRoot 'Media\chimes.wav')).Play() } catch { } }

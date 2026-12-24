@@ -134,7 +134,7 @@ test('狀態列顯示剩餘量並交給小屋', async (t) => {
 
 function fakePet() {
   const pets = [];
-  const makePet = (on) => { const p = { ...on, shown: [], calls: [], closed: false, show: (people) => { p.shown = people; }, call: (who) => { p.calls.push(who?.name ?? 'ring'); }, close: () => { p.closed = true; } }; pets.push(p); return p; };
+  const makePet = (on) => { const p = { ...on, shown: [], calls: [], closed: false, show: (people, on, usage) => { Object.assign(p, { shown: people, usage }); }, call: (who) => { p.calls.push(who?.name ?? 'ring'); }, close: () => { p.closed = true; } }; pets.push(p); return p; };
   return { pets, makePet };
 }
 
@@ -256,4 +256,29 @@ test('別人的 Windows 用預設設定時，桌面寵物也跑得起來', { ski
   let err = '';
   child.stderr.on('data', (d) => { err += d; });
   assert.equal(await new Promise((r) => child.on('close', r)), 0, err);
+});
+
+const quotaAt = (left, now = Date.now()) => ({ at: now, windows: [{ label: '5 小時', state: 'ok', used: 100 - left, left, resetsAt: now + 3600e3 }, { label: '每週', state: 'reset', used: null, left: null, resetsAt: now - 1 }] });
+
+test('滑鼠移到寵物上看得到 token 和剩餘量；數字變了不用重畫', () => {
+  const p = { id: 'claude:a', source: 'claude', pose: 'working', name: '論文', text: null, label: 'Claude，工作中', link: 'claude://x' };
+  const a = dress({ ...p, tokens: 1234567 }, { claude: quotaAt(23), codex: quotaAt(5) });
+  assert.equal(a.tip, '論文\nClaude，工作中\n用了 123 萬 token\nClaude 剩餘量：5 小時 23%，每週 已重置\n點一下過去看，按住可以搬');
+  assert.equal(dress({ ...p, tokens: 2234567 }, { claude: quotaAt(22) }).key, a.key);
+  assert.equal(dress({ ...p, tokens: null }, { claude: null }).tip, '論文\nClaude，工作中\n點一下過去看，按住可以搬');
+});
+
+test('在背景時額度快用完，提醒一次；靜音或視窗開著就不從這裡提醒', async (t) => {
+  const { pets, makePet } = fakePet();
+  const c = await cabin(t, undefined, { makePet });
+  const limits = (used, inHours) => call(c.port, { path: '/limits', headers: mine, body: JSON.stringify({ rate_limits: { five_hour: { used_percentage: used, resets_at: Math.round(Date.now() / 1000) + inHours * 3600 } } }) });
+  await limits(80, 1);
+  assert.equal(pets[0].usage.claude.windows[0].left, 20);
+  assert.deepEqual(pets[0].calls, []);
+  await limits(95, 2);
+  await limits(96, 2);
+  assert.deepEqual(pets[0].calls, ['Claude 快用完了'], '同一段額度只提醒一次');
+  await call(c.port, { path: '/mute', headers: mine, body: '{"on":true}' });
+  await limits(97, 3);
+  assert.equal(pets[0].calls.length, 1);
 });

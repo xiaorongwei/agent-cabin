@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DRAW, tone } from '../public/characters.js';
+import { quotaLine, tokenText } from '../public/words.js';
 
 const SCRIPT = fileURLToPath(new URL('./pet.ps1', import.meta.url));
 const TONES = ['#3f7fc4', '#d4537e', '#7f77dd', '#e3a21a', '#4e9a50', '#c2543f']; // same as style.css
@@ -15,10 +16,10 @@ export const SIZES = [40, 50, 66];
 const LABELS = { title: 'Agent 小屋', go: '過去看', ok: '知道了', open: '打開小屋', free: '讓它走動', pets: '桌面寵物', size: '寵物大小', sizes: ['小', '中', '大'], away: '收起寵物', startup: '開機時自動執行', quit: '結束小屋' };
 const file = (path) => fileURLToPath(new URL(path, import.meta.url));
 
-export function dress({ id, source, name, pose, text, label, link }) {
-  const p = { id, source, name, pose, text: text?.replace('，', '，\n') ?? '', link, tone: TONES[tone(id)], hide: PARTS.filter((x) => !WEARS[pose].includes(x)),
-    tip: [name, label, link ? '點一下過去看，按住可以搬' : '點一下打開小屋，按住可以搬'].filter(Boolean).join('\n') };
-  return { ...p, key: JSON.stringify(p) }; // the window redraws a character only when this changes
+export function dress({ id, source, name, pose, text, label, link, tokens }, usage = {}) {
+  const p = { id, source, name, pose, text: text?.replace('，', '，\n') ?? '', link, tone: TONES[tone(id)], hide: PARTS.filter((x) => !WEARS[pose].includes(x)) };
+  const tip = [name, label, tokens == null ? '' : `用了 ${tokenText(tokens)} token`, usage[source] && quotaLine(source, usage[source], Date.now()), link ? '點一下過去看，按住可以搬' : '點一下打開小屋，按住可以搬'].filter(Boolean).join('\n');
+  return { ...p, tip, key: JSON.stringify(p) }; // redrawn only when the key changes; the tip may change all the time
 }
 // On the desktop they walk, so they get feet.
 const withFeet = (svg, color) => svg.replace('>', `><ellipse class="foot-a" cx="50" cy="146" rx="13" ry="6" fill="${color}"/><ellipse class="foot-b" cx="90" cy="146" rx="13" ry="6" fill="${color}"/>`);
@@ -28,7 +29,7 @@ const EXE = join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPower
 // Windows blocks script files by default, and downloaded ones even more. Bypass counts for this one process only and changes no setting.
 export const PET_COMMAND = [EXE, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT]];
 
-/** Returns { show(people, on), call(person), close() }, or null where there is no Windows desktop. */
+/** Returns { show(people, on, usage), call(person), close() }, or null where there is no Windows desktop. */
 export function startPet({ spots = {}, size = SIZES[1], onSeen, onOpen = () => {}, onSwitch = () => {}, onPlace = () => {}, onSize = () => {}, onQuit = () => {}, onGone }) {
   if (process.platform !== 'win32') return null;
   const child = spawn(...PET_COMMAND, { windowsHide: true, stdio: ['pipe', 'pipe', process.env.AGENT_CABIN_DEBUG ? 'inherit' : 'ignore'] });
@@ -55,8 +56,10 @@ export function startPet({ spots = {}, size = SIZES[1], onSeen, onOpen = () => {
     spots: Object.entries(spots).map(([id, s]) => ({ id, ...s })),
     start: { exe: process.execPath, args: `"${file('./launch.mjs')}" --no-window`, dir: file('..'), icon: file('../public/icon.ico') } }));
   return {
-    show(people, on = true) {
-      const line = toLine({ people: people.map(dress), on });
+    show(people, on = true, usage = {}) {
+      const now = Date.now(), apps = Object.keys(usage);
+      const quota = { tip: apps.map((a) => quotaLine(a, usage[a], now)).join('\n').slice(0, 63), lines: apps.map((a) => quotaLine(a, usage[a], now, true)) }; // Windows allows 63 characters
+      const line = toLine({ people: people.map((p) => dress(p, usage)), on, quota });
       if (line !== last) send(last = line);
     },
     /** Rings. With a person, also shows a Windows notification, for when nobody is on the desktop to say it. */
