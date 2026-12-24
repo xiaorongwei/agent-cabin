@@ -71,5 +71,3 @@ irm https://raw.githubusercontent.com/xiaorongwei/agent-cabin/main/install.ps1 |
 - 安裝前的 Claude 和 Codex 設定備份。裡面可能有你其他工具的設定，**不要把這個資料夾公開或分享給別人**。
 
 打開「開機時自動執行」時，會在 Windows 的「啟動」資料夾放一個捷徑，取消就會刪掉。
-
-**目前的限制**：網頁冒充的通知會擋掉，但同一台電腦上的其他程式可以看到對話名稱和狀態，也可以送出假的通知。它們沒辦法透過小屋看到對話內容，也不能替你按同意。
