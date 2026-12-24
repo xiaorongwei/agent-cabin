@@ -13,6 +13,7 @@ import { createDesk } from './desk.mjs';
 import { SIZES, startPet } from './pet.mjs';
 import { openWindow } from './window.mjs';
 import { createUpdater } from './update.mjs';
+import { createAsker } from './ask.mjs';
 import { LOW, lowQuota } from '../public/words.js';
 
 export const PORT = 4777;
@@ -30,13 +31,14 @@ const MAX_BODY = 64 * 1024;
 const AUTO_REVIEWERS = new Set(['auto_review', 'guardian_subagent']); // the second is its older name
 const CLOSE_AFTER = 60_000; // without the tray icon nobody could stop us, so stop a minute after the last window closes
 const LOOK_EVERY = 6 * 3600_000, LOOK_AGAIN = 30 * 60_000; // for a new version; the second is after a failed try
+const ASK_EVERY = 10 * 60_000, ASK_AGAIN = 30 * 60_000, SIGN_IN = 10 * 60_000; // for what is left of a plan; the last is how long we watch for you to sign in
 const LOOK_AWAY = 1500; // switching between windows does not count as leaving
 
 export function defaultHistoryFile(env = process.env) {
   return env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'Nvidia Corporation', 'Personal AI Router', 'workloads-history.json') : null;
 }
 
-export async function startCabin({ home = homedir(), port = PORT, models = createModels({ historyFile: defaultHistoryFile() }), makePet = null, open = openWindow, updater = null, restart = () => {}, autoClose = false, onClose = () => {}, tick = 3000 } = {}) {
+export async function startCabin({ home = homedir(), port = PORT, models = createModels({ historyFile: defaultHistoryFile() }), makePet = null, open = openWindow, asker = null, updater = null, restart = () => {}, autoClose = false, onClose = () => {}, tick = 3000 } = {}) {
   const dataDir = join(home, '.agent-cabin', 'data');
   const dataFile = join(dataDir, 'state.json');
   let saved = null;
@@ -48,7 +50,8 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
   const desk = createDesk();
   let pet = null, petOn = saved?.desk !== false, petBroken = false; // the characters that walk out onto the desktop
   let claudeLimits = Array.isArray(saved?.claudeLimits?.windows) ? saved.claudeLimits : null;
-  let codexLimits = null;
+  let codexAsked = Array.isArray(saved?.codexAsked?.windows) ? saved.codexAsked : null, codexLimits = codexAsked;
+  const asking = Object.fromEntries(['claude', 'codex'].map((who) => [who, { on: saved?.ask?.[who] === true, state: 'idle', next: 0, signInUntil: 0, busy: false }])); // only after you agreed
   const tokens = new Map();
   const windows = new Map(); // open windows -> their id
   const looking = new Set(); // ids of the windows you can see right now
@@ -68,6 +71,7 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
       models: models.view(now, [...pinned]),
       asked: state.asked().slice(-14),
       desk: !makePet || petBroken ? 'none' : petOn ? 'on' : 'off',
+      ask: asker && Object.fromEntries(Object.entries(asking).map(([who, a]) => [who, { on: a.on, state: a.busy && a.state === 'idle' ? 'asking' : a.state }])),
       muted, boot, version: updater?.version ?? null,
       update: update && { ...update, skipped: update.version === skipped },
     };
@@ -121,7 +125,7 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
     saveTimer = null;
     try {
       mkdirSync(dataDir, { recursive: true });
-      writeFileSync(`${dataFile}.tmp`, JSON.stringify({ ...state.save(), pinned: [...pinned], claudeLimits, desk: petOn, muted, petSize, quotaWarned: [...quotaWarned].slice(-20), autoLook, skipped, told }));
+      writeFileSync(`${dataFile}.tmp`, JSON.stringify({ ...state.save(), pinned: [...pinned], claudeLimits, desk: petOn, muted, petSize, quotaWarned: [...quotaWarned].slice(-20), autoLook, skipped, told, codexAsked, ask: { claude: asking.claude.on, codex: asking.codex.on } }));
       renameSync(`${dataFile}.tmp`, dataFile);
     } catch (e) { console.error('存檔失敗：', e.message); }
   }
@@ -131,6 +135,27 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
     updateDesk();
   }
 
+  const newest = (a, b) => (!a || (b && b.at > a.at) ? b : a);
+  async function ask(who) {
+    const a = asking[who];
+    if (!asker || !a.on || a.busy || Date.now() < a.next) return;
+    a.busy = true;
+    const r = await asker.read(who);
+    a.busy = false;
+    if (closed || !a.on) return;
+    a.state = r.state;
+    a.next = Date.now() + (r.state === 'ok' ? ASK_EVERY : Date.now() < a.signInUntil ? 8000 : ASK_AGAIN);
+    if (r.state === 'old') a.on = false; // asking an old version costs a little of your plan every time
+    if (r.limits && who === 'claude') claudeLimits = r.limits;
+    if (r.limits && who === 'codex') codexLimits = newest(codexLimits, codexAsked = r.limits);
+    changed();
+  }
+  function openOfficial(what, who) {
+    if (!asker || !Object.hasOwn(asking, who) || !asker[what](who)) return false;
+    asking[who].signInUntil = Date.now() + SIGN_IN;
+    asking[who].next = Date.now() + 8000;
+    return true;
+  }
   async function lookForUpdate(now) {
     nextLook = now + LOOK_AGAIN;
     let found;
@@ -167,6 +192,14 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
       if (l) claudeLimits = l;
       return Boolean(l);
     },
+    '/ask': (b) => {
+      if (!asker || !Object.hasOwn(asking, b?.who)) return false;
+      Object.assign(asking[b.who], { on: b.on === true, state: 'idle', next: 0 });
+      ask(b.who);
+      return true;
+    },
+    '/signin': (b) => openOfficial('login', b?.who),
+    '/install': (b) => openOfficial('install', b?.who),
     '/seen': (b) => state.markSeen(b?.id),
     '/home': (b) => state.sendHome(b?.id),
     '/rename': (b) => state.rename(b?.id, b?.name),
@@ -255,9 +288,10 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
     try {
       const now = Date.now();
       if (updater && autoLook && now >= nextLook) lookForUpdate(now);
+      for (const who of Object.keys(asking)) ask(who);
       await models.poll(now);
       if (count++ % 4 === 0) {
-        codexLimits = await usage.codexLimits();
+        codexLimits = newest(await usage.codexLimits(), codexAsked);
         const list = state.snapshot(now).sessions.slice(0, 20);
         for (const s of list) tokens.set(s.id, await usage.sessionTokens(s));
         for (const id of tokens.keys()) if (!list.some((s) => s.id === id)) tokens.delete(id);
@@ -299,7 +333,7 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const again = () => spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'launch.mjs'), '--no-window'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-    const cabin = await startCabin({ makePet: startPet, updater: createUpdater(), restart: again, autoClose: !process.argv.includes('--keep'), onClose: () => process.exit(0) });
+    const cabin = await startCabin({ makePet: startPet, asker: createAsker(), updater: createUpdater(), restart: again, autoClose: !process.argv.includes('--keep'), onClose: () => process.exit(0) });
     console.log(`小屋開著：http://127.0.0.1:${cabin.port}`);
     for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, cabin.close);
   } catch (e) {

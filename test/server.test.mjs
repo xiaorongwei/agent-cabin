@@ -336,3 +336,37 @@ test('關掉自動檢查就不再問 GitHub', async (t) => {
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(looks, 2);
 });
+
+test('沒同意就不問剩餘量；同意後才問，登入後自己更新，也可以停止', async (t) => {
+  let answer = { state: 'login' };
+  const asked = [], opened = [];
+  const limits = { at: Date.now(), plan: null, windows: [{ minutes: 300, used: 35, resetsAt: Date.now() + 3600e3 }] };
+  const asker = { read: async (who) => { asked.push(who); return answer; }, login: (who) => { opened.push(who); return true; }, install: () => false };
+  const c = await cabin(t, undefined, { asker });
+  const act = async (path, body) => { const { ok } = JSON.parse((await call(c.port, { path, headers: mine, body: JSON.stringify(body) })).text); await new Promise((r) => setTimeout(r, 30)); return ok; };
+  await c.refresh();
+  assert.deepEqual([asked, c.view().ask.claude], [[], { on: false, state: 'idle' }]);
+  assert.equal((await call(c.port, { path: '/ask', body: '{"who":"claude","on":true}' })).status, 403);
+
+  assert.equal(await act('/ask', { who: 'claude', on: true }), true);
+  assert.deepEqual([asked, c.view().ask.claude, c.view().usage.claude], [['claude'], { on: true, state: 'login' }, null]);
+  assert.equal(await act('/signin', { who: 'claude' }), true);
+  assert.equal(await act('/signin', { who: '__proto__' }), false);
+  assert.equal(await act('/install', { who: 'codex' }), false);
+  assert.deepEqual(opened, ['claude']);
+
+  answer = { state: 'ok', limits };
+  await act('/ask', { who: 'claude', on: true });
+  await act('/ask', { who: 'codex', on: true });
+  assert.deepEqual([c.view().ask.claude.state, c.view().usage.claude.windows[0].left, c.view().usage.codex.windows[0].left], ['ok', 65, 65]);
+  await c.refresh(); await c.refresh();
+  assert.equal(asked.length, 3, '十分鐘內不再問');
+
+  await act('/ask', { who: 'claude', on: false });
+  assert.equal(c.view().ask.claude.on, false);
+  answer = { state: 'old' };
+  await act('/ask', { who: 'claude', on: true });
+  assert.deepEqual(c.view().ask.claude, { on: false, state: 'old' }, '太舊的版本會花額度，所以自己停下來');
+  await c.close();
+  assert.deepEqual(JSON.parse(readFileSync(join(c.home, '.agent-cabin', 'data', 'state.json'), 'utf8')).ask, { claude: false, codex: true });
+});

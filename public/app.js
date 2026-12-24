@@ -138,7 +138,7 @@ function updateModel(li, m) {
 function drawBoard(box, name, u) {
   const age = u ? Date.now() - u.at : 0;
   const parts = [el('header', {}, el('h3', { textContent: name }), el('small', { textContent: !u ? '' : age < 120_000 ? '剛剛更新' : `${ago(age)}前的資料` }))];
-  if (!u) parts.push(el('p', { className: 'quota detail', textContent: name === 'Claude' ? '剩餘量：不知道。桌面版拿不到這個數字，要在終端機執行 claude，登入後說一句話才會更新。' : '剩餘量：不知道。用一次 Codex 之後就會出現。' }));
+  if (!u) parts.push(el('p', { className: 'quota detail', textContent: '剩餘量：不知道。' }));
   for (const w of u?.windows ?? []) {
     const bar = el('i');
     bar.style.width = `${w.left ?? 0}%`;
@@ -150,6 +150,39 @@ function drawBoard(box, name, u) {
   }
   box.replaceChildren(...parts);
 }
+
+// ---- what is left of a plan, from the official programs ----
+const ASK = {
+  idle: '正在問…', asking: '正在問…', ok: '自動更新中', missing: '找不到官方程式', login: '要先登入', old: '官方程式太舊', unreadable: '看不懂回答', failed: '這次沒問到',
+};
+const OFFICIAL = { claude: 'Claude Code', codex: 'Codex' };
+function drawAsk(who) {
+  const a = view.ask?.[who], b = $(`ask-${who}`);
+  b.hidden = !a;
+  if (!a) return;
+  setText(b, a.on || a.state === 'old' ? ASK[a.state] : view.usage[who] ? '自動更新剩餘量' : '顯示剩餘量');
+  b.classList.toggle('quiet', a.on && a.state === 'ok');
+}
+function showAsk(who) {
+  openCard = () => showAsk(who);
+  const a = view.ask[who], app = OFFICIAL[who];
+  const button = (text, first, act) => { const b = el('button', { type: 'button', className: first ? 'first' : '', textContent: text }); b.addEventListener('click', act); return b; };
+  const start = (text) => button(text, true, () => post('/ask', { who, on: true }));
+  const stop = button('停止顯示', false, () => { post('/ask', { who, on: false }); $('card').close(); });
+  const opened = () => toast('已經打開一個終端機視窗，照著上面做就好。');
+  const say = (...lines) => lines.map((t) => el('p', { className: 'explain', textContent: t }));
+  const [text, ...buttons] = a.state === 'old' ? [say(`這台電腦的 ${app} 太舊，不會報剩餘量，所以已經停止。更新它之後再試一次。`), start('再試一次')]
+    : !a.on ? [say(`小屋會請這台電腦上官方的 ${app} 報剩餘量，每 10 分鐘一次。不送訊息，也不花額度。`, `要登入的話，是在官方的 ${app} 裡登入，小屋看不到你的密碼和登入資料。不想用了，隨時可以停止。`), start('同意，開始顯示')]
+    : a.state === 'login' ? [say(`要先在官方的 ${app} 登入一次。按下去會打開它的視窗，登入完這裡會自己更新。`), button('打開登入', true, () => { post('/signin', { who }); opened(); }), stop]
+    : a.state === 'missing' && who === 'claude' ? [say('這台電腦還沒有官方的 Claude Code，桌面版不算。按下去會打開終端機，從 claude.ai 安裝，然後請你登入。'), button('安裝並登入', true, () => { post('/install', { who }); opened(); }), stop]
+    : a.state === 'missing' ? [say('這台電腦找不到 Codex。先安裝並打開一次 Codex，再回來試。'), start('再試一次'), stop]
+    : a.state === 'unreadable' ? [say(`${app} 有回答，但小屋看不懂，可能是它改版了。等小屋更新後就會好。`), start('再試一次'), stop]
+    : a.state === 'failed' ? [say('這次沒有問到，可能是網路或官方程式剛好在忙。半小時後會自己再試。'), start('再試一次'), stop]
+    : a.state === 'ok' ? [say(`官方的 ${app} 每 10 分鐘報一次剩餘量。`), stop]
+    : [say(`正在問官方的 ${app}，大約幾秒鐘…`), stop];
+  showCard(`${APP[who]} 剩餘量`, ...text, el('div', { className: 'choices' }, ...buttons));
+}
+for (const who of ['claude', 'codex']) $(`ask-${who}`).addEventListener('click', () => showAsk(who));
 
 // ---- how often you were asked ----
 const COUNT_DAYS = 7;
@@ -177,6 +210,8 @@ function render() {
 
   drawBoard($('usage-claude'), 'Claude', usage.claude);
   drawBoard($('usage-codex'), 'Codex', usage.codex);
+  drawAsk('claude');
+  drawAsk('codex');
   reconcile($('people'), sessions.slice(0, MAX_PEOPLE), makePerson, updatePerson);
   $('empty').hidden = sessions.length > 0;
   $('more').hidden = sessions.length <= MAX_PEOPLE;
@@ -251,7 +286,7 @@ function showUpdate() {
     el('div', { className: 'choices' }, go, ...(view.desk === 'none' || u.skipped ? [] : [skip])));
 }
 $('update').addEventListener('click', showUpdate);
-$('card').addEventListener('close', () => { openCard = null; });
+$('card').addEventListener('close', () => { if (!$('card').open) openCard = null; }); // it may already show the next card
 $('dorm').addEventListener('click', showDorm);
 $('more').addEventListener('click', showMore);
 

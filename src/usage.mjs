@@ -13,7 +13,7 @@ function label(minutes) {
   return `${Math.round(minutes / 60)} 小時`;
 }
 
-function makeWindow(minutes, used, resetsAtSec) {
+export function makeWindow(minutes, used, resetsAtSec) {
   if (!Number.isFinite(minutes) || !Number.isFinite(used) || !Number.isFinite(resetsAtSec)) return null;
   return { minutes, used: Math.min(100, Math.max(0, used)), resetsAt: resetsAtSec * 1000 };
 }
