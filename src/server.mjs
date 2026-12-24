@@ -1,4 +1,5 @@
 // The cabin itself: receives notifications, keeps the state, serves the window. Listens on this computer only.
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -11,6 +12,7 @@ import { createModels } from './models.mjs';
 import { createDesk } from './desk.mjs';
 import { SIZES, startPet } from './pet.mjs';
 import { openWindow } from './window.mjs';
+import { createUpdater } from './update.mjs';
 import { LOW, lowQuota } from '../public/words.js';
 
 export const PORT = 4777;
@@ -27,13 +29,14 @@ const SECURITY = {
 const MAX_BODY = 64 * 1024;
 const AUTO_REVIEWERS = new Set(['auto_review', 'guardian_subagent']); // the second is its older name
 const CLOSE_AFTER = 60_000; // without the tray icon nobody could stop us, so stop a minute after the last window closes
+const LOOK_EVERY = 6 * 3600_000, LOOK_AGAIN = 30 * 60_000; // for a new version; the second is after a failed try
 const LOOK_AWAY = 1500; // switching between windows does not count as leaving
 
 export function defaultHistoryFile(env = process.env) {
   return env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'Nvidia Corporation', 'Personal AI Router', 'workloads-history.json') : null;
 }
 
-export async function startCabin({ home = homedir(), port = PORT, models = createModels({ historyFile: defaultHistoryFile() }), makePet = null, open = openWindow, autoClose = false, onClose = () => {}, tick = 3000 } = {}) {
+export async function startCabin({ home = homedir(), port = PORT, models = createModels({ historyFile: defaultHistoryFile() }), makePet = null, open = openWindow, updater = null, restart = () => {}, autoClose = false, onClose = () => {}, tick = 3000 } = {}) {
   const dataDir = join(home, '.agent-cabin', 'data');
   const dataFile = join(dataDir, 'state.json');
   let saved = null;
@@ -53,6 +56,8 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
   let heard = new Map(), muted = saved?.muted === true, lastLook = 0;
   const quotaWarned = new Set(Array.isArray(saved?.quotaWarned) ? saved.quotaWarned : []);
   let petSize = SIZES.includes(saved?.petSize) ? saved.petSize : SIZES[1];
+  let update = null, applying = null, endAfter = false; // a newer version on GitHub, and putting it in place
+  let autoLook = saved?.autoLook !== false, nextLook = 0, skipped = saved?.skipped ?? null, told = saved?.told ?? null;
   let lastSent = '', saveTimer = null, closeTimer = null, closed = false;
 
   function view(now = Date.now()) {
@@ -63,7 +68,8 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
       models: models.view(now, [...pinned]),
       asked: state.asked().slice(-14),
       desk: !makePet || petBroken ? 'none' : petOn ? 'on' : 'off',
-      muted, boot,
+      muted, boot, version: updater?.version ?? null,
+      update: update && { ...update, skipped: update.version === skipped },
     };
   }
   function openPet() {
@@ -75,6 +81,8 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
       onOpen: () => open(`http://127.0.0.1:${server.address().port}/`),
       onSwitch: (on) => { petOn = on; changed(); },
       onSize: (size) => { if (SIZES.includes(size)) { petSize = size; changed(); } },
+      onUpdate: () => open(`http://127.0.0.1:${server.address().port}/#update`),
+      onLook: (on) => { autoLook = on; changed(); if (on && updater) lookForUpdate(Date.now()); },
       onQuit: () => close(),
       onGone: () => { pet = null; petBroken = true; broadcast(); waitToClose(); }, // the window goes back to Windows notifications
     });
@@ -88,7 +96,7 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
     if (looking.size) lastLook = now;
     const people = desk.view(state.snapshot(now).sessions, now, { indoors: now - lastLook < LOOK_AWAY });
     const limits = { claude: viewLimits(claudeLimits, now), codex: viewLimits(codexLimits, now) };
-    pet?.show(petOn ? people.map((p) => ({ ...p, tokens: tokens.get(p.id) ?? null })) : [], petOn, limits);
+    pet?.show(petOn ? people.map((p) => ({ ...p, tokens: tokens.get(p.id) ?? null })) : [], petOn, limits, { version: update?.version ?? null, look: updater ? autoLook : null });
     const caller = people.find((p) => p.calls > (heard.get(p.id) ?? 0));
     heard = new Map(people.map((p) => [p.id, p.calls]));
     if (caller && !muted && !windows.size) pet?.call(petOn ? null : caller); // an open window makes its own sound
@@ -113,7 +121,7 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
     saveTimer = null;
     try {
       mkdirSync(dataDir, { recursive: true });
-      writeFileSync(`${dataFile}.tmp`, JSON.stringify({ ...state.save(), pinned: [...pinned], claudeLimits, desk: petOn, muted, petSize, quotaWarned: [...quotaWarned].slice(-20) }));
+      writeFileSync(`${dataFile}.tmp`, JSON.stringify({ ...state.save(), pinned: [...pinned], claudeLimits, desk: petOn, muted, petSize, quotaWarned: [...quotaWarned].slice(-20), autoLook, skipped, told }));
       renameSync(`${dataFile}.tmp`, dataFile);
     } catch (e) { console.error('存檔失敗：', e.message); }
   }
@@ -121,6 +129,30 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
     saveTimer ??= setTimeout(saveNow, 1000);
     broadcast();
     updateDesk();
+  }
+
+  async function lookForUpdate(now) {
+    nextLook = now + LOOK_AGAIN;
+    let found;
+    try { found = await updater.look(); } catch { return; } // offline: try again later
+    nextLook = now + LOOK_EVERY;
+    if (closed || applying || found?.version === update?.version) return;
+    update = found && { ...found, state: 'new', error: null };
+    if (update && update.version !== told) {
+      told = update.version;
+      if (!muted && !windows.size) pet?.call({ name: '小屋有新版', text: `${update.version}${update.news[0] ? `：${update.news[0]}` : ''}` });
+    }
+    changed();
+  }
+  async function putInPlace() {
+    let error = null;
+    try { await (applying = updater.apply()); } catch (e) { error = e; }
+    applying = null;
+    if (!error) return close(!endAfter);
+    console.error('更新失敗：', error.message, error.cause ?? '');
+    update = { ...update, state: 'failed', error: error.message };
+    changed();
+    if (endAfter) close();
   }
 
   const actions = {
@@ -141,6 +173,17 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
     '/desk': (b) => {
       petOn = b?.on === true;
       openPet();
+      return true;
+    },
+    '/update': () => {
+      if (!update || applying) return false;
+      update = { ...update, state: 'working', error: null };
+      putInPlace();
+      return true;
+    },
+    '/skip': (b) => {
+      if (!update || b?.version !== update.version) return false;
+      skipped = update.version;
       return true;
     },
     '/mute': (b) => { muted = b?.on === true; return true; },
@@ -211,6 +254,7 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
     polling = true;
     try {
       const now = Date.now();
+      if (updater && autoLook && now >= nextLook) lookForUpdate(now);
       await models.poll(now);
       if (count++ % 4 === 0) {
         codexLimits = await usage.codexLimits();
@@ -227,8 +271,9 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
     clearTimeout(closeTimer);
     closeTimer = setTimeout(close, CLOSE_AFTER);
   }
-  async function close() {
+  async function close(again = false) {
     if (closed) return;
+    if (applying) { endAfter = true; return; } // never stop halfway through an update
     closed = true;
     clearInterval(timer);
     clearInterval(deskTimer);
@@ -237,6 +282,7 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
     saveNow();
     for (const res of windows.keys()) res.end();
     await new Promise((r) => { server.close(r); server.closeAllConnections(); });
+    if (again) restart();
     onClose();
   }
 
@@ -247,12 +293,13 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
   updateDesk();
   refresh();
   waitToClose();
-  return { port: server.address().port, close, refresh, view };
+  return { port: server.address().port, close: () => close(), refresh, view };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const cabin = await startCabin({ makePet: startPet, autoClose: !process.argv.includes('--keep'), onClose: () => process.exit(0) });
+    const again = () => spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'launch.mjs'), '--no-window'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    const cabin = await startCabin({ makePet: startPet, updater: createUpdater(), restart: again, autoClose: !process.argv.includes('--keep'), onClose: () => process.exit(0) });
     console.log(`小屋開著：http://127.0.0.1:${cabin.port}`);
     for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, cabin.close);
   } catch (e) {

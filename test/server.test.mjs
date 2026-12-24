@@ -278,3 +278,61 @@ test('在背景時額度快用完，提醒一次；靜音或視窗開著就不�
   await limits(97, 3);
   assert.equal(pets[0].calls.length, 1);
 });
+
+test('有新版只說一次；按了才更新，更新好就重新打開', async (t) => {
+  const { pets, makePet } = fakePet();
+  let found = { version: '0.3.0', news: ['比較快'] }, applied = 0, restarted = 0, finish, fail;
+  const updater = { version: '0.2.0', look: async () => found, apply: () => { applied++; return new Promise((ok, no) => { finish = ok; fail = no; }); } };
+  const c = await cabin(t, undefined, { makePet, updater, restart: () => { restarted++; } });
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+  await settle();
+  assert.deepEqual(c.view().update, { version: '0.3.0', news: ['比較快'], state: 'new', error: null, skipped: false });
+  assert.deepEqual(pets[0].calls, ['小屋有新版']);
+  await c.refresh(); await settle();
+  assert.deepEqual([applied, pets[0].calls.length], [0, 1], '沒按就不更新，也不再吵');
+
+  const act = async (path, body = {}) => JSON.parse((await call(c.port, { path, headers: mine, body: JSON.stringify(body) })).text).ok;
+  assert.equal((await call(c.port, { path: '/update', body: '{}' })).status, 403, '別的網頁不能叫它更新');
+  assert.equal(await act('/skip', { version: '9.9.9' }), false);
+  assert.equal(await act('/skip', { version: '0.3.0' }), true);
+  assert.equal(c.view().update.skipped, true);
+
+  assert.equal(await act('/update'), true);
+  assert.equal(await act('/update'), false, '正在更新時不會再來一次');
+  assert.equal(c.view().update.state, 'working');
+  fail(new Error('下載失敗。')); await settle();
+  assert.deepEqual([c.view().update.state, c.view().update.error, restarted], ['failed', '下載失敗。', 0]);
+
+  assert.equal(await act('/update'), true);
+  finish(); await settle();
+  assert.deepEqual([applied, restarted], [2, 1]);
+  assert.equal(JSON.parse(readFileSync(join(c.home, '.agent-cabin', 'data', 'state.json'), 'utf8')).skipped, '0.3.0');
+});
+
+test('更新到一半按結束：等更新做完才關，而且不再打開', async (t) => {
+  const { pets, makePet } = fakePet();
+  let finish, restarted = 0, closed = 0;
+  const updater = { version: '0.2.0', look: async () => ({ version: '0.3.0', news: [] }), apply: () => new Promise((ok) => { finish = ok; }) };
+  const c = await cabin(t, undefined, { makePet, updater, restart: () => { restarted++; }, onClose: () => { closed++; } });
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+  await settle();
+  await call(c.port, { path: '/update', headers: mine, body: '{}' });
+  pets[0].onQuit(); await settle();
+  assert.equal(closed, 0);
+  finish(); await settle();
+  assert.deepEqual([closed, restarted], [1, 0]);
+});
+
+test('關掉自動檢查就不再問 GitHub', async (t) => {
+  const { pets, makePet } = fakePet();
+  let looks = 0;
+  const updater = { version: '0.2.0', look: async () => { looks++; return null; }, apply: async () => {} };
+  const c = await cabin(t, undefined, { makePet, updater });
+  assert.equal(looks, 1);
+  pets[0].onLook(false);
+  await c.refresh(); await c.refresh();
+  assert.equal(looks, 1);
+  pets[0].onLook(true);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(looks, 2);
+});

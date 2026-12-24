@@ -304,6 +304,9 @@ function Add-Tray($start, $sizes) {
   $open = $menu.Items.Add($labels.open)
   $open.Font = New-Object Drawing.Font $open.Font, ([Drawing.FontStyle]::Bold)
   $open.Add_Click({ Send-Cabin @{ open = $true } })
+  $script:updateItem = $menu.Items.Add('')  # only when there is a newer version
+  $updateItem.Visible = $false
+  $updateItem.Add_Click({ Send-Cabin @{ update = $true } })
   [void]$menu.Items.Add('-')
   $script:quotaItems = @(1..2 | ForEach-Object { $menu.Items.Add('') })  # what is left of Claude and Codex
   foreach ($item in $quotaItems) { $item.Add_Click({ Send-Cabin @{ open = $true } }) }
@@ -320,6 +323,8 @@ function Add-Tray($start, $sizes) {
   $script:startWith = $start
   $script:startItem = $menu.Items.Add($labels.startup)
   $startItem.Add_Click({ try { Set-Startup (-not (Test-Path -LiteralPath $script:startLink)) } catch { [Media.SystemSounds]::Hand.Play() } })
+  $script:lookItem = $menu.Items.Add($labels.look)
+  $lookItem.Add_Click({ Send-Cabin @{ look = -not $this.Checked } })
   [void]$menu.Items.Add('-')
   $menu.Items.Add($labels.quit).Add_Click({ Send-Cabin @{ quit = $true } })
   $menu.Add_Opening({
@@ -395,6 +400,10 @@ $timer.Add_Tick({
     if ($null -ne $msg.people) {
       $script:latest = @($msg.people)
       $petItem.Checked = $msg.on
+      $updateItem.Text = $msg.update
+      $updateItem.Visible = [bool]$msg.update
+      $lookItem.Checked = $msg.look -eq $true
+      $lookItem.Visible = $null -ne $msg.look
       if ($msg.quota.tip) { $tray.Text = $msg.quota.tip }
       for ($i = 0; $i -lt 2; $i++) { $quotaItems[$i].Text = $msg.quota.lines[$i]; $quotaItems[$i].Visible = [bool]$msg.quota.lines[$i] }
       $script:due = $true

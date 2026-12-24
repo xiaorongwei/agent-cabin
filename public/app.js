@@ -234,12 +234,30 @@ function showMore() {
     return row(s.name, `${APP[s.source]}，${doing(s)}`, b);
   })));
 }
+// ---- a newer cabin ----
+function showUpdate() {
+  const u = view.update;
+  if (!u) return $('card').close();
+  openCard = showUpdate;
+  if (u.state === 'working') return showCard('正在更新', el('p', { className: 'note', textContent: '會先試開新版，沒問題才換上去。好了以後小屋會自己重新打開，先不要關掉。' }));
+  const go = el('button', { type: 'button', className: 'first', textContent: u.state === 'failed' ? '再試一次' : '現在更新' });
+  go.addEventListener('click', () => post('/update', {}));
+  const skip = el('button', { type: 'button', textContent: '略過這一版' });
+  skip.addEventListener('click', () => { post('/skip', { version: u.version }); $('card').close(); toast('這一版不再提醒。改變主意的話，在右下角的小屋圖示按右鍵就能更新。'); });
+  showCard('有新版可以更新',
+    el('p', { className: 'note', textContent: `現在是 ${view.version}，新版是 ${u.version}。不更新也能照常使用。` }),
+    ...(u.error ? [el('p', { className: 'problem', textContent: u.error })] : []),
+    el('ul', { className: 'news' }, ...u.news.map((n) => el('li', { textContent: n }))),
+    el('div', { className: 'choices' }, go, ...(view.desk === 'none' || u.skipped ? [] : [skip])));
+}
+$('update').addEventListener('click', showUpdate);
 $('card').addEventListener('close', () => { openCard = null; });
 $('dorm').addEventListener('click', showDorm);
 $('more').addEventListener('click', showMore);
 
 // ---- buttons ----
 function drawTools() {
+  $('update').hidden = !view?.update || (view.update.skipped && view.desk !== 'none'); // without the tray icon this is the only way
   $('mute').setAttribute('aria-pressed', String(muted));
   $('mute').textContent = muted ? '已靜音' : '靜音';
   $('desk').hidden = !view || view.desk === 'none';
@@ -259,7 +277,7 @@ addEventListener('visibilitychange', tellVisible);
 if (localStorage.getItem('muted') === '1') post('/mute', { on: true }); // older versions kept this here
 localStorage.removeItem('muted');
 stream.onopen = () => { tellVisible(); clearTimeout(downTimer); downTimer = null; $('disconnected').hidden = true; };
-stream.onerror = () => { downTimer ??= setTimeout(() => { $('disconnected').hidden = false; }, 8000); };
+stream.onerror = () => { downTimer ??= setTimeout(() => { $('disconnected').hidden = false; }, view?.update?.state === 'working' ? 60_000 : 8000); };
 stream.onmessage = (e) => {
   const first = !view, boot = view?.boot;
   view = JSON.parse(e.data);
@@ -268,6 +286,12 @@ stream.onmessage = (e) => {
   render();
   drawTools();
   remind(first);
+  if (first) {
+    const was = sessionStorage.getItem('version');
+    if (view.version) sessionStorage.setItem('version', view.version);
+    if (was && view.version && was !== view.version) toast(`已經更新到 ${view.version}`);
+    if (location.hash === '#update') { history.replaceState(null, '', '/'); if (view.update) showUpdate(); }
+  }
   if (openCard && $('card').open) openCard();
 };
 setInterval(() => { if (view) { render(); remind(false); } }, 5000);

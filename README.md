@@ -27,7 +27,7 @@ irm https://raw.githubusercontent.com/xiaorongwei/agent-cabin/main/install.ps1 |
 
 想先看它做什麼，可以打開 [install.ps1](install.ps1)。有用 Codex 的話，第一次要在 Codex 裡按信任，步驟在[使用說明](使用說明.md)。
 
-**更新**：先從右下角的小圖示結束小屋，再貼一次同一行。
+**更新**：有新版時小屋會問你，按「現在更新」就好，不想換也可以略過。
 
 <details>
 <summary>不想貼指令，想自己下載</summary>
@@ -52,7 +52,9 @@ irm https://raw.githubusercontent.com/xiaorongwei/agent-cabin/main/install.ps1 |
 
 ## 隱私
 
-小屋只聽 `127.0.0.1`，其他電腦連不進來，也不會把資料傳到網路上。
+小屋只聽 `127.0.0.1`，其他電腦連不進來，也不會把你的資料傳到網路上。
+
+**會連網路的時候**：每 6 小時看一次 GitHub 上這個專案的版本號，以及你按「現在更新」時下載新版。不想要的話，在右下角的小屋圖示按右鍵，取消「自動檢查新版」。
 
 **收到什麼**：哪個程式、對話編號、資料夾、紀錄檔位置、發生什麼事、工具名稱和時間。不包含你的訊息、AI 的回覆和指令內容。
 

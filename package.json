@@ -1,6 +1,7 @@
 {
   "name": "agent-cabin",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "news": ["有新版時小屋會問你，按「現在更新」才會換。"],
   "private": true,
   "type": "module",
   "description": "Agent 小屋：一眼看到 Claude、Codex 和本地模型的狀態",
