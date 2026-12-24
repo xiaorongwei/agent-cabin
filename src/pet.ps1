@@ -280,7 +280,7 @@ function Update-Desk {
   foreach ($p in $show) {
     $e = $people[$p.id]
     if ($e -and $e.Leaving) { continue }  # comes back once it is out of sight
-    if (-not $e) { Add-Person $p } elseif ($e.P.key -ne $p.key) { Set-Person $e $p } elseif ($e.P.tip -ne $p.tip) { $e.P = $p; $e.Win.FindName('Body').ToolTip = $p.tip }
+    if (-not $e) { Add-Person $p } elseif ($e.P.key -ne $p.key) { Set-Person $e $p } elseif ($e.P.tip -ne $p.tip) { $e.P = $p; $e.Win.FindName('Body').ToolTip = $e.Win.Title = $p.tip }
   }
   foreach ($e in @($people.Values)) {
     if ($e.Leaving) { continue }

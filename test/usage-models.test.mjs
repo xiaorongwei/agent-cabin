@@ -67,12 +67,12 @@ test('Claude token：同一則回覆重複記錄只算一次，新增的內容�
   writeFileSync(f, claudeLine('m1', 100, 1) + claudeLine('m1', 100, 20) + claudeLine('m2', 200, 30) + '{"type":"user","message":{"content":"\\"usage\\""}}\n');
   const u = createUsage({ home: h });
   const s = { id: 'claude:s1', source: 'claude', session: 's1', transcript: f };
-  assert.equal(await u.sessionTokens(s), (100 + 15 + 20) + (200 + 15 + 30));
+  assert.equal(await u.sessionTokens(s), (100 + 5 + 20) + (200 + 5 + 30), '重複讀取的 10 不算');
   const line = claudeLine('m3', 1, 1);
   appendFileSync(f, line.slice(0, 20));
-  assert.equal(await u.sessionTokens(s), 380);
+  assert.equal(await u.sessionTokens(s), 360);
   appendFileSync(f, line.slice(20));
-  assert.equal(await u.sessionTokens(s), 380 + 17);
+  assert.equal(await u.sessionTokens(s), 360 + 7);
 });
 
 test('Claude token：把子代理用掉的也算進去', async (t) => {
@@ -81,7 +81,7 @@ test('Claude token：把子代理用掉的也算進去', async (t) => {
   mkdirSync(join(h, '.claude/projects/p/s1/subagents'), { recursive: true });
   writeFileSync(f, claudeLine('m1', 100, 1));
   writeFileSync(join(h, '.claude/projects/p/s1/subagents/agent-x.jsonl'), claudeLine('m9', 10, 1));
-  assert.equal(await createUsage({ home: h }).sessionTokens({ id: 'claude:s1', source: 'claude', session: 's1', transcript: f }), 116 + 26);
+  assert.equal(await createUsage({ home: h }).sessionTokens({ id: 'claude:s1', source: 'claude', session: 's1', transcript: f }), 106 + 16);
 });
 
 test('Codex token：取最後一次的累計', async (t) => {
@@ -89,6 +89,8 @@ test('Codex token：取最後一次的累計', async (t) => {
   const f = join(h, '.codex/sessions/2026/12/23/rollout-x.jsonl');
   writeFileSync(f, codexLine(NOW, 1, 1, 100) + codexLine(NOW, 1, 1, 364833));
   assert.equal(await createUsage({ home: h }).sessionTokens({ id: 'codex:x', source: 'codex', session: 'x', transcript: f }), 364833);
+  writeFileSync(f, JSON.stringify({ timestamp: new Date(NOW).toISOString(), payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 5000, cached_input_tokens: 4600, output_tokens: 70, total_tokens: 5070 } } } }) + '\n');
+  assert.equal(await createUsage({ home: h }).sessionTokens({ id: 'codex:x', source: 'codex', session: 'x', transcript: f }), 470, '重複讀取的不算');
 });
 
 test('只讀 Claude 和 Codex 的紀錄檔，其他路徑一律不碰', async (t) => {

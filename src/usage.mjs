@@ -125,6 +125,7 @@ export function createUsage({ home }) {
   }
 
   // Reads only what was added since last time; a half-written last line waits for the next call.
+  // The saved part of a conversation is read again for every answer. Counting that would make the total many times too big.
   async function scan(file, source) {
     const size = (await stat(file)).size;
     let c = files.get(file);
@@ -139,14 +140,14 @@ export function createUsage({ home }) {
       if (cut < 0) continue;
       for (const line of buf.subarray(0, cut).toString('utf8').split('\n')) {
         if (source === 'codex') {
-          const total = parseCodexLine(line)?.info?.total_token_usage?.total_tokens;
-          if (Number.isFinite(total)) c.total = total;
+          const u = parseCodexLine(line)?.info?.total_token_usage;
+          if (Number.isFinite(u?.total_tokens)) c.total = Math.max(0, u.total_tokens - num(u.cached_input_tokens));
         } else if (line.includes('"usage"')) {
           let m;
           try { m = JSON.parse(line)?.message; } catch { continue; }
           const u = m?.usage;
           if (!u || typeof u !== 'object' || typeof m.id !== 'string') continue;
-          const n = num(u.input_tokens) + num(u.cache_read_input_tokens) + num(u.cache_creation_input_tokens) + num(u.output_tokens);
+          const n = num(u.input_tokens) + num(u.cache_creation_input_tokens) + num(u.output_tokens);
           c.total += n - (c.perMessage.get(m.id) ?? 0);
           c.perMessage.set(m.id, n);
         }

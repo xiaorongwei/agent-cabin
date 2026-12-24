@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { install, status, uninstall } from '../src/setup.mjs';
 
+test('test 資料夾只放測試：node --test 會執行裡面每個檔案，示範小屋放進來就永遠跑不完', () => {
+  assert.deepEqual(readdirSync(import.meta.dirname).filter((f) => !f.endsWith('.test.mjs')), []);
+});
+
 const MINE = {
   model: 'opus',
   hooks: {
