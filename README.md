@@ -12,21 +12,30 @@
 
 Windows 11、[Node.js](https://nodejs.org/) 22 以上。不用安裝其他套件。
 
-## 安裝
+## 下載和安裝
 
-在這個資料夾執行：
+小屋會在你自己的電腦上跑，看到的是你自己的 Claude、Codex 和模型。
 
-```powershell
-npm run install-hooks
-```
+1. 安裝 [Node.js](https://nodejs.org/) 22 以上。
+2. 按這一頁上方綠色的「Code」，選「Download ZIP」，解壓縮到一個會一直留著的地方，例如「文件」。
+3. 打開解壓縮後的資料夾，進到看得到 `README.md` 的那一層，在空白處按右鍵，選「在終端機中開啟」。
+4. 讓 Claude 和 Codex 會通知小屋。這會在 `~/.claude/settings.json` 和 `~/.codex/hooks.json` 加上小屋的設定，改之前會先備份：
 
-這會在 `~/.claude/settings.json` 和 `~/.codex/hooks.json` 加上小屋的通知，改之前會先備份。接著打開小屋：
+   ```powershell
+   node src/setup.mjs install
+   ```
 
-```powershell
-npm start
-```
+5. 打開小屋：
 
-Codex 第一次要由你按信任。詳細用法和移除方法在 [使用說明](使用說明.md)。
+   ```powershell
+   node src/launch.mjs
+   ```
+
+6. 有用 Codex 的話，第一次要在 Codex 裡按信任，步驟在[使用說明](使用說明.md)。
+
+之後在右下角的小屋圖示按右鍵，勾選「開機時自動執行」，就不用再打指令。不想用了，照[使用說明](使用說明.md)最後的「移除」做。
+
+公司或學校管理的電腦，可能會擋住桌面寵物。這時小屋視窗還是能用，只是沒有寵物和右下角的小圖示，關掉視窗約一分鐘後會自己結束。
 
 ## 隱私
 
@@ -51,5 +60,5 @@ Codex 第一次要由你按信任。詳細用法和移除方法在 [使用說明
 ## 開發
 
 ```powershell
-npm test
+node --test
 ```

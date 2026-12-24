@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startCabin } from '../src/server.mjs';
-import { dress, toLine } from '../src/pet.mjs';
+import { PET_COMMAND, dress, toLine } from '../src/pet.mjs';
 
 const noModels = { poll: async () => {}, view: () => ({ status: 'offline', viaRouter: false, shown: [], dorm: [] }) };
 async function cabin(t, home = mkdtempSync(join(tmpdir(), 'cabin-')), extra = {}) {
@@ -248,4 +248,12 @@ test('沒開視窗時由桌面這邊叫人：響一聲；寵物收起來就用 W
   await call(c.port, { path: '/mute', headers: mine, body: '{"on":false}' });
   await ask('d');
   assert.equal(pets[0].calls.length, 2, '靜音，或視窗開著會自己響');
+});
+
+test('別人的 Windows 用預設設定時，桌面寵物也跑得起來', { skip: process.platform !== 'win32' }, async () => {
+  // No input: it starts, sees that the cabin is closed, and stops without showing anything.
+  const child = spawn(...PET_COMMAND, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, PSExecutionPolicyPreference: 'Restricted' } });
+  let err = '';
+  child.stderr.on('data', (d) => { err += d; });
+  assert.equal(await new Promise((r) => child.on('close', r)), 0, err);
 });

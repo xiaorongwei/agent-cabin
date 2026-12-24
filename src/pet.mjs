@@ -24,11 +24,14 @@ export function dress({ id, source, name, pose, text, label, link }) {
 const withFeet = (svg, color) => svg.replace('>', `><ellipse class="foot-a" cx="50" cy="146" rx="13" ry="6" fill="${color}"/><ellipse class="foot-b" cx="90" cy="146" rx="13" ry="6" fill="${color}"/>`);
 export const toLine = (msg) => `${JSON.stringify(msg).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}\n`;
 
+const EXE = join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
+// Windows blocks script files by default, and downloaded ones even more. Bypass counts for this one process only and changes no setting.
+export const PET_COMMAND = [EXE, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT]];
+
 /** Returns { show(people, on), call(person), close() }, or null where there is no Windows desktop. */
 export function startPet({ spots = {}, size = SIZES[1], onSeen, onOpen = () => {}, onSwitch = () => {}, onPlace = () => {}, onSize = () => {}, onQuit = () => {}, onGone }) {
   if (process.platform !== 'win32') return null;
-  const exe = join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
-  const child = spawn(exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', SCRIPT], { windowsHide: true, stdio: ['pipe', 'pipe', process.env.AGENT_CABIN_DEBUG ? 'inherit' : 'ignore'] });
+  const child = spawn(...PET_COMMAND, { windowsHide: true, stdio: ['pipe', 'pipe', process.env.AGENT_CABIN_DEBUG ? 'inherit' : 'ignore'] });
   let closing = false, last = '', rest = '';
   const gone = () => { if (!closing) { closing = true; onGone(); } };
   const send = (line) => { if (!closing) child.stdin.write(line); };
