@@ -1,2 +1,17 @@
 node_modules/
 *.log
+
+# 金鑰和環境變數
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# 本機的設定、紀錄和備份
+.agent-cabin/
+.claude/settings.local.json
+data/
+backups/
+*.jsonl
+*.bak
