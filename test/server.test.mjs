@@ -214,8 +214,6 @@ test('從小圖示可以打開視窗和結束小屋；靜音和位置會記住',
   pets[0].onOpen();
   assert.deepEqual(opened, [`http://127.0.0.1:${c.port}/`]);
   await call(c.port, { headers: mine, body: event() });
-  pets[0].onPlace('claude:s1', { x: -300, y: 500, junk: 1 });
-  pets[0].onPlace('claude:gone', { x: 1, y: 1 });
   pets[0].onSize(66);
   pets[0].onSize(9999);
   await call(c.port, { path: '/mute', headers: mine, body: '{"on":true}' });
@@ -223,12 +221,10 @@ test('從小圖示可以打開視窗和結束小屋；靜音和位置會記住',
   assert.equal(ended, true);
   assert.equal(pets[0].closed, true);
   const kept = JSON.parse(readFileSync(join(c.home, '.agent-cabin', 'data', 'state.json'), 'utf8'));
-  assert.deepEqual([kept.muted, kept.petSpots, kept.petSize, kept.desk], [true, { 'claude:s1': { x: -300, y: 500 } }, 66, true], '離開的人不留位置，看不懂的大小不收');
+  assert.deepEqual([kept.muted, kept.petSize, kept.desk], [true, 66, true], '看不懂的大小不收');
   const again = await cabin(t, c.home, { makePet });
-  assert.deepEqual([pets[1].spots, pets[1].size], [{ 'claude:s1': { x: -300, y: 500 } }, 66]);
-  pets[1].onPlace('claude:s1', null);
+  assert.equal(pets[1].size, 66);
   await again.close();
-  assert.deepEqual(JSON.parse(readFileSync(join(c.home, '.agent-cabin', 'data', 'state.json'), 'utf8')).petSpots, {}, '讓它走動後就不記位置');
 });
 
 test('沒開視窗時由桌面這邊叫人：響一聲；寵物收起來就用 Windows 通知；靜音就不叫', async (t) => {

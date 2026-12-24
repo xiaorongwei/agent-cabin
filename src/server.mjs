@@ -51,8 +51,6 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
   const looking = new Set(); // ids of the windows you can see right now
   const boot = String(Date.now()); // a window from before a restart reloads itself
   let heard = new Map(), muted = saved?.muted === true, lastLook = 0;
-  const isSpot = (s) => Number.isFinite(s?.x) && Number.isFinite(s?.y);
-  const petSpots = new Map(Object.entries(saved?.petSpots ?? {}).filter(([, s]) => isSpot(s))); // where you put each character
   const quotaWarned = new Set(Array.isArray(saved?.quotaWarned) ? saved.quotaWarned : []);
   let petSize = SIZES.includes(saved?.petSize) ? saved.petSize : SIZES[1];
   let lastSent = '', saveTimer = null, closeTimer = null, closed = false;
@@ -72,12 +70,10 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
     if (!makePet || pet) return;
     petBroken = false;
     pet = makePet({
-      spots: Object.fromEntries(petSpots),
       size: petSize,
       onSeen: (id) => { if (state.markSeen(id)) changed(); },
       onOpen: () => open(`http://127.0.0.1:${server.address().port}/`),
       onSwitch: (on) => { petOn = on; changed(); },
-      onPlace: (id, spot) => { if (isSpot(spot)) petSpots.set(id, { x: spot.x, y: spot.y }); else petSpots.delete(id); changed(); },
       onSize: (size) => { if (SIZES.includes(size)) { petSize = size; changed(); } },
       onQuit: () => close(),
       onGone: () => { pet = null; petBroken = true; broadcast(); waitToClose(); }, // the window goes back to Windows notifications
@@ -115,11 +111,9 @@ export async function startCabin({ home = homedir(), port = PORT, models = creat
   function saveNow() {
     clearTimeout(saveTimer);
     saveTimer = null;
-    const here = new Set(state.snapshot(Date.now()).sessions.map((s) => s.id));
-    for (const id of petSpots.keys()) if (!here.has(id)) petSpots.delete(id);
     try {
       mkdirSync(dataDir, { recursive: true });
-      writeFileSync(`${dataFile}.tmp`, JSON.stringify({ ...state.save(), pinned: [...pinned], claudeLimits, desk: petOn, muted, petSpots: Object.fromEntries(petSpots), petSize, quotaWarned: [...quotaWarned].slice(-20) }));
+      writeFileSync(`${dataFile}.tmp`, JSON.stringify({ ...state.save(), pinned: [...pinned], claudeLimits, desk: petOn, muted, petSize, quotaWarned: [...quotaWarned].slice(-20) }));
       renameSync(`${dataFile}.tmp`, dataFile);
     } catch (e) { console.error('存檔失敗：', e.message); }
   }

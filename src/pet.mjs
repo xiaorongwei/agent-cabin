@@ -13,7 +13,7 @@ const WEARS = { // same as style.css
   done: ['p-check', 'e-happy', 'm-open'], error: ['p-smoke', 'e-bad', 'm-smile'], lost: ['p-ask', 'e-open', 'm-smile'],
 };
 export const SIZES = [40, 50, 66];
-const LABELS = { title: 'Agent 小屋', go: '過去看', ok: '知道了', open: '打開小屋', free: '讓它走動', pets: '桌面寵物', size: '寵物大小', sizes: ['小', '中', '大'], away: '收起寵物', startup: '開機時自動執行', quit: '結束小屋' };
+const LABELS = { title: 'Agent 小屋', go: '過去看', ok: '知道了', open: '打開小屋', pets: '桌面寵物', size: '寵物大小', sizes: ['小', '中', '大'], away: '收起寵物', startup: '開機時自動執行', quit: '結束小屋' };
 const file = (path) => fileURLToPath(new URL(path, import.meta.url));
 
 export function dress({ id, source, name, pose, text, label, link, tokens }, usage = {}) {
@@ -30,7 +30,7 @@ const EXE = join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPower
 export const PET_COMMAND = [EXE, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT]];
 
 /** Returns { show(people, on, usage), call(person), close() }, or null where there is no Windows desktop. */
-export function startPet({ spots = {}, size = SIZES[1], onSeen, onOpen = () => {}, onSwitch = () => {}, onPlace = () => {}, onSize = () => {}, onQuit = () => {}, onGone }) {
+export function startPet({ size = SIZES[1], onSeen, onOpen = () => {}, onSwitch = () => {}, onSize = () => {}, onQuit = () => {}, onGone }) {
   if (process.platform !== 'win32') return null;
   const child = spawn(...PET_COMMAND, { windowsHide: true, stdio: ['pipe', 'pipe', process.env.AGENT_CABIN_DEBUG ? 'inherit' : 'ignore'] });
   let closing = false, last = '', rest = '';
@@ -46,14 +46,12 @@ export function startPet({ spots = {}, size = SIZES[1], onSeen, onOpen = () => {
       try { m = JSON.parse(line); } catch { continue; } // not ours
       if (typeof m?.seen === 'string') onSeen(m.seen);
       if (typeof m?.on === 'boolean') onSwitch(m.on);
-      if (typeof m?.place === 'string') onPlace(m.place, m.spot);
       if (Number.isFinite(m?.size)) onSize(m.size);
       if (m?.open) onOpen();
       if (m?.quit) onQuit();
     }
   });
   send(toLine({ drawings: { claude: withFeet(DRAW.claude, '#A8512C'), codex: withFeet(DRAW.codex, '#2F8F7A') }, labels: LABELS, size, sizes: SIZES,
-    spots: Object.entries(spots).map(([id, s]) => ({ id, ...s })),
     start: { exe: process.execPath, args: `"${file('./launch.mjs')}" --no-window`, dir: file('..'), icon: file('../public/icon.ico') } }));
   return {
     show(people, on = true, usage = {}) {

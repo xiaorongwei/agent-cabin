@@ -8,7 +8,6 @@ $SpeakWidth = 184
 $size = 50         # how wide a character is
 $people = @{}      # id -> everything about one character, see Add-Person
 $latest = @()      # what the cabin last asked for
-$spots = @{}       # id -> @{ X; Y }: you put this one here, so it stays
 $last = @{}        # id -> where it was when it went home
 $drag = $null
 $beat = 0          # counts up every 150 ms
@@ -164,7 +163,7 @@ function Stop-Walk($e) {
   $e.Next = $beat + $(if ($e.P.pose -eq 'working') { $random.Next(60, 140) } else { $random.Next(35, 90) })
 }
 
-# A short walk every now and then. Whoever you put somewhere stays there.
+# A short walk every now and then.
 function Start-Stroll($e) {
   $a = Get-Area $e.Cx $e.Foot
   foreach ($try in 1..6) {
@@ -178,7 +177,6 @@ function Start-Stroll($e) {
 
 # Walks aside when two bubbles would cover each other.
 function Find-Room($e) {
-  if ($spots[$e.Id]) { return }
   $a = Get-Area $e.Cx $e.Foot
   $low = $a.L + $SpeakWidth / 2; $high = $a.R - $SpeakWidth / 2; $gap = $SpeakWidth + 4
   $others = @($people.Values | Where-Object { $_.Id -ne $e.Id -and $_.Speaking -and -not $_.Leaving -and [Math]::Abs($_.Foot - $e.Foot) -lt 160 } | ForEach-Object { Limit $(if ($_.Walking) { $_.To } else { $_.Cx }) $low $high })
@@ -188,28 +186,20 @@ function Find-Room($e) {
   if ($free.Count) { Start-Walk $e $free[0] 160 }
 }
 
-# You let go of someone: it stays right there.
+# You let go of someone: it drops to the bottom of that screen and walks on.
 function Set-Down($e) {
   $a = Get-Area $e.Cx $e.Foot
-  $e.Cx = [Math]::Round((Limit $e.Cx ($a.L + $size / 2) ($a.R - $size / 2)))
-  $e.Foot = [Math]::Round((Limit $e.Foot ($a.T + $size * 152 / 140) $a.B))
-  $spots[$e.Id] = @{ X = $e.Cx; Y = $e.Foot }
+  $e.Cx = Limit $e.Cx ($a.L + $size / 2) ($a.R - $size / 2)
+  $e.Foot = Limit $e.Foot ($a.T + $size * 152 / 140) $a.B
   Stop-Walk $e
+  $e.Fall = 1
   Show-Spot $e
-  Send-Cabin @{ place = $e.Id; spot = @{ x = $e.Cx; y = $e.Foot } }
-}
-
-function Set-Free($id) {
-  $spots.Remove($id)
-  Send-Cabin @{ place = $id; spot = $null }
-  $e = $people[$id]
-  if (-not $e) { return }
-  if ($moving) { $e.Fall = 1; $clock.Restart(); $mover.Start() } else { $e.Foot = (Get-Area $e.Cx $e.Foot).B; Show-Spot $e }
-  $e.Next = $beat + 10
+  $clock.Restart()
+  $mover.Start()
 }
 
 function Close-Person($e) {
-  if (-not $spots[$e.Id]) { $last[$e.Id] = $e.Cx }
+  $last[$e.Id] = $e.Cx
   $people.Remove($e.Id)
   $e.Win.Close()
 }
@@ -223,11 +213,10 @@ function Add-Person($p) {
   $win = [Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader $layout))
   $win.Owner = $owner
   $win.Opacity = 0
-  $spot = $spots[$p.id]
   $e = @{
     Id = $p.id; Win = $win; Slot = $slot; P = $p; Speaking = $false; Leaving = $false
-    Cx = if ($spot) { $spot.X } elseif ($last.ContainsKey($p.id)) { $last[$p.id] } else { $area.Right - $size / 2 }
-    Foot = if ($spot) { $spot.Y } else { $area.Bottom }
+    Cx = if ($last.ContainsKey($p.id)) { $last[$p.id] } else { $area.Right - $size / 2 }
+    Foot = $area.Bottom
     Shift = 0; Walking = $false; To = 0; Speed = 0; Phase = 0; Fall = 0; Next = 0; Gone = 0
     Turn = New-Object Windows.Media.RotateTransform; Taps = @(); Feet = @(); Lap = @(); Steam = $null
   }
@@ -238,7 +227,7 @@ function Add-Person($p) {
   $win.Add_SizeChanged({ Show-Spot $this.Tag })
   $win.FindName('Go').Add_Click({ Open-Person ([Windows.Window]::GetWindow($this).Tag) })
   $win.FindName('Ok').Add_Click({ Send-Cabin @{ seen = [Windows.Window]::GetWindow($this).Tag.Id } })
-  # A click visits. Holding and pulling carries it to a new place.
+  # A click visits. Holding and pulling carries it somewhere else.
   $body.Add_MouseLeftButtonDown({
     $e = [Windows.Window]::GetWindow($this).Tag
     $at = [Windows.Forms.Cursor]::Position
@@ -266,17 +255,14 @@ function Add-Person($p) {
   })
   $body.Add_LostMouseCapture({ $d = $script:drag; $script:drag = $null; if ($d.Moved) { Set-Down $d.E } })
   $menu = New-Object Windows.Controls.ContextMenu
-  $menu.Tag = $p.id
-  foreach ($k in 'open', 'free', 'away') { [void]$menu.Items.Add((New-Object Windows.Controls.MenuItem -Property @{ Header = $labels.$k })) }
+  foreach ($k in 'open', 'away') { [void]$menu.Items.Add((New-Object Windows.Controls.MenuItem -Property @{ Header = $labels.$k })) }
   $menu.Items[0].Add_Click({ Send-Cabin @{ open = $true } })
-  $menu.Items[1].Add_Click({ Set-Free $this.Parent.Tag })
-  $menu.Items[2].Add_Click({ Send-Cabin @{ on = $false } })
-  $menu.Add_Opened({ $this.Items[1].Visibility = if ($spots[$this.Tag]) { 'Visible' } else { 'Collapsed' } })
+  $menu.Items[1].Add_Click({ Send-Cabin @{ on = $false } })
   $body.ContextMenu = $menu
   Set-Person $e $p
   $win.Show()
   Set-Fade $win 1
-  if (-not $spot -and -not $last.ContainsKey($p.id)) {  # the first time, it walks in from the edge
+  if (-not $last.ContainsKey($p.id)) {  # the first time, it walks in from the edge
     Start-Walk $e ($area.Right - 8 - $size / 2 - $slot * ($size + 14)) 160
     if ($e.Speaking) { Find-Room $e }
   }
@@ -302,7 +288,7 @@ function Update-Desk {
       $e.Leaving = $true
       $e.Gone = $beat + 3
       Set-Fade $e.Win 0
-    } elseif (-not $spots[$e.Id] -and -not $e.Fall -and $drag.E -ne $e) {  # the taskbar may have moved
+    } elseif (-not $e.Fall -and $drag.E -ne $e) {  # the taskbar may have moved
       $floor = (Get-Area $e.Cx $e.Foot).B
       if ($e.Foot -ne $floor) { $e.Foot = $floor; Show-Spot $e }
     }
@@ -377,7 +363,7 @@ $mover.Add_Tick({
       $floor = (Get-Area $e.Cx $e.Foot).B
       $e.Fall += 1800 * $dt
       $e.Foot = [Math]::Min($floor, $e.Foot + $e.Fall * $dt)
-      if ($e.Foot -ge $floor) { $e.Fall = 0 }
+      if ($e.Foot -ge $floor) { $e.Fall = 0; if ($e.Speaking) { Find-Room $e } }
     } elseif ($e.Walking) {
       if ($e.Speed -lt 100 -and $e.Win.IsMouseOver) { Stop-Walk $e; continue }  # stands still so you can catch it
       $far = $e.To - $e.Cx
@@ -404,7 +390,6 @@ $timer.Add_Tick({
       $script:drawings = $msg.drawings
       $script:labels = $msg.labels
       $script:size = $msg.size
-      foreach ($s in $msg.spots) { $spots[$s.id] = @{ X = $s.x; Y = $s.y } }
       Add-Tray $msg.start $msg.sizes
     }
     if ($null -ne $msg.people) {
@@ -425,7 +410,7 @@ $timer.Add_Tick({
     if (-not $moving -or $e.Walking -or $e.Fall -or $script:drag.E -eq $e) { continue }
     if ($e.Taps.Count -eq 2) { $e.Taps[0].RenderTransform.Y = -5 * ($beat % 2); $e.Taps[1].RenderTransform.Y = -5 * (1 - $beat % 2) }
     if ($e.Steam -and $beat % 7 -eq 0) { $e.Steam.Opacity = if ($e.Steam.Opacity -lt 1) { 1 } else { 0.35 } }
-    if (-not $e.Speaking -and -not $spots[$e.Id] -and $beat -ge $e.Next -and -not $e.Win.IsMouseOver) { Start-Stroll $e }
+    if (-not $e.Speaking -and $beat -ge $e.Next -and -not $e.Win.IsMouseOver) { Start-Stroll $e }
   }
 })
 $timer.Start()
