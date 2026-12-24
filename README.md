@@ -8,32 +8,45 @@
 - 牆上的板子顯示 Claude 和 Codex 的剩餘量。
 - 只在自己的電腦上執行，不顯示也不儲存對話內容，見[隱私](#隱私)。
 
-## 需要什麼
+## 安裝
 
-Windows 11、[Node.js](https://nodejs.org/) 22 以上。不用安裝其他套件。
+小屋會在你自己的電腦上跑，看到的是你自己的 Claude、Codex 和模型。需要 Windows 11。
 
-## 下載和安裝
+按「開始」，輸入 `PowerShell` 打開它，貼上這一行再按 Enter：
 
-小屋會在你自己的電腦上跑，看到的是你自己的 Claude、Codex 和模型。
+```powershell
+irm https://raw.githubusercontent.com/xiaorongwei/agent-cabin/main/install.ps1 | iex
+```
+
+它會先列出要做的事，你輸入 `Y` 才開始：
+
+- 沒有 [Node.js](https://nodejs.org/) 的話，幫你安裝。
+- 把小屋下載到你的使用者資料夾裡的 `agent-cabin`。
+- 在 `~/.claude/settings.json` 和 `~/.codex/hooks.json` 加上小屋的通知，改之前會先備份。
+- 在桌面放「Agent 小屋」捷徑，然後打開小屋。
+
+想先看它做什麼，可以打開 [install.ps1](install.ps1)。有用 Codex 的話，第一次要在 Codex 裡按信任，步驟在[使用說明](使用說明.md)。
+
+**更新**：先從右下角的小圖示結束小屋，再貼一次同一行。
+
+<details>
+<summary>不想貼指令，想自己下載</summary>
 
 1. 安裝 [Node.js](https://nodejs.org/) 22 以上。
-2. 按這一頁上方綠色的「Code」，選「Download ZIP」，解壓縮到一個會一直留著的地方，例如「文件」。
-3. 打開解壓縮後的資料夾，進到看得到 `README.md` 的那一層，在空白處按右鍵，選「在終端機中開啟」。
-4. 讓 Claude 和 Codex 會通知小屋。這會在 `~/.claude/settings.json` 和 `~/.codex/hooks.json` 加上小屋的設定，改之前會先備份：
+2. 按這一頁上方綠色的「Code」，選「Download ZIP」，解壓縮到一個會一直留著的地方。
+3. 進到看得到 `README.md` 的那一層，在空白處按右鍵，選「在終端機中開啟」，執行：
 
    ```powershell
    node src/setup.mjs install
    ```
 
-5. 打開小屋：
-
    ```powershell
    node src/launch.mjs
    ```
 
-6. 有用 Codex 的話，第一次要在 Codex 裡按信任，步驟在[使用說明](使用說明.md)。
+</details>
 
-之後在右下角的小屋圖示按右鍵，勾選「開機時自動執行」，就不用再打指令。不想用了，照[使用說明](使用說明.md)最後的「移除」做。
+之後在右下角的小屋圖示按右鍵，勾選「開機時自動執行」，就不用每次自己開。不想用了，照[使用說明](使用說明.md)最後的「移除」做。
 
 公司或學校管理的電腦，可能會擋住桌面寵物。這時小屋視窗還是能用，只是沒有寵物和右下角的小圖示，關掉視窗約一分鐘後會自己結束。
 
