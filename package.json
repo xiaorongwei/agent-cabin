@@ -1,7 +1,7 @@
 {
   "name": "agent-cabin",
-  "version": "0.3.0",
-  "news": ["按「顯示剩餘量」，只用桌面版也看得到 Claude 和 Codex 還剩多少。"],
+  "version": "0.3.1",
+  "news": ["修好寵物會不見：Claude 更新、關閉或電腦重開後，角色會留著喝茶。"],
   "private": true,
   "type": "module",
   "description": "Agent 小屋：一眼看到 Claude、Codex 和本地模型的狀態",

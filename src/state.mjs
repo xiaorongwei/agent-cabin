@@ -81,6 +81,18 @@ export function createState({ saved } = {}) {
     for (const [id, s] of sessions) if (now - s.lastAt > HOME_AFTER) sessions.delete(id);
   }
 
+  // The apps end every chat when they update, close or the computer shuts down. The chat itself is still there, so its character stays and rests.
+  function ended(id, at) {
+    const s = sessions.get(id);
+    if (!s) return false;
+    if (s.source !== 'codex' && s.entry !== 'claude-desktop') return sessions.delete(id); // you closed that window
+    if (at < s.lastAt) return false; // already going again
+    if (s.status !== 'done' && s.status !== 'error') Object.assign(s, { status: 'idle', tool: '' });
+    s.waiting = null;
+    s.acked = false;
+    return true; // lastAt stays, so it still goes home a day after you last used it
+  }
+
   function clearsWaiting(s, e, agent) {
     const w = s.waiting;
     if (!w) return false;
@@ -96,7 +108,7 @@ export function createState({ saved } = {}) {
     const session = str(e.session, 200);
     if (!session) return false;
     const id = `${e.source}:${session}`;
-    if (e.event === 'SessionEnd') return sessions.delete(id);
+    if (e.event === 'SessionEnd') return ended(id, e.at);
     goHome(e.at);
 
     let s = sessions.get(id);
@@ -104,6 +116,8 @@ export function createState({ saved } = {}) {
       if (e.event === 'SessionStart' || e.event === 'Notification') return false; // appears with its first real activity
       if (e.source === 'codex' && !str(e.transcript)) return false; // Codex's own short-lived helper chats keep no record
       const cwd = str(e.cwd);
+      const host = str(e.host);
+      if (host) for (const [other, o] of sessions) if (o.source === e.source && o.host === host) sessions.delete(other); // the same chat, cleared and started over
       s = { id, source: e.source, session, cwd, host: '', entry: '', transcript: '', no: nextNumber(cwd), status: 'idle', waiting: null, acked: false, firstAt: e.at, lastAt: e.at, tool: '' };
       sessions.set(id, s);
     }

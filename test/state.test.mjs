@@ -238,3 +238,26 @@ test('沒被問的日子也留下紀錄，重開小屋後次數還在，壞掉�
   assert.deepEqual(again.asked(), s.asked());
   assert.deepEqual(createState({ saved: { asked: [null, 3, { day: 5 }, { day: '2026-12-25', claude: { approval: 'x' } }] } }).asked(), [{ day: '2026-12-25', claude: none, codex: none }]);
 });
+
+test('桌面版更新、關閉或關機時，角色留著喝茶；終端機的對話關掉就回家', () => {
+  const app = (event, at = 0, more) => ev(event, at, { entry: 'claude-desktop', host: 'local_1', ...more });
+  const after = (...events) => run(events).snapshot(T0 + 10_000).sessions.map((s) => s.status);
+  assert.deepEqual(after(app('UserPromptSubmit'), app('SessionEnd', 1000)), ['idle'], '做到一半被關掉');
+  assert.deepEqual(after(app('UserPromptSubmit'), app('PermissionRequest', 500, { tool: 'Bash' }), app('SessionEnd', 1000)), ['idle'], '問題已經不在了，不再舉手');
+  assert.deepEqual(after(app('UserPromptSubmit'), app('Stop', 500), app('SessionEnd', 1000)), ['done'], '你還沒看，繼續打勾');
+  assert.deepEqual(after(app('UserPromptSubmit', 5000), app('SessionEnd', 1000)), ['working'], '晚到的舊通知不算');
+  assert.deepEqual(after(app('SessionEnd')), [], '沒出現過的不會冒出來');
+  const codex = { source: 'codex', transcript: 'x.jsonl' };
+  assert.deepEqual(after(ev('UserPromptSubmit', 0, codex), ev('SessionEnd', 1000, codex)), ['idle'], 'Codex 也一樣');
+  assert.deepEqual(after(ev('UserPromptSubmit', 0, { entry: 'cli' }), ev('SessionEnd', 1000, { entry: 'cli' })), []);
+
+  const s = run([app('UserPromptSubmit'), app('SessionEnd', 23 * 3600e3)]);
+  assert.equal(s.snapshot(T0 + 25 * 3600e3).sessions.length, 0, '一直更新也不會讓它永遠不回家');
+});
+
+test('同一個桌面對話清空重來，不會變成兩隻', () => {
+  const app = (session, at, host = 'local_1') => ev('UserPromptSubmit', at, { session, host, entry: 'claude-desktop' });
+  assert.deepEqual(run([app('s1', 0), app('s2', 1000)]).snapshot(T0 + 2000).sessions.map((s) => s.session), ['s2']);
+  assert.equal(run([app('s1', 0), app('s2', 1000, 'local_2')]).snapshot(T0 + 2000).sessions.length, 2);
+  assert.equal(run([app('s1', 0, ''), app('s2', 1000, '')]).snapshot(T0 + 2000).sessions.length, 2);
+});
